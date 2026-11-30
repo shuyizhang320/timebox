@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FACES } from '../character'
 import type { Emotion } from '../character'
 import type { useCompanion } from '../useCompanion'
+import { VoiceInputButton } from './VoiceInputButton'
 
 type Companion = ReturnType<typeof useCompanion>
 
@@ -116,6 +117,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
               placeholder="和 Load 说点什么…"
               disabled={thinking}
             />
+            <VoiceInputButton value={input} onChange={setInput} disabled={thinking} compact />
             <button className="btn btn-primary btn-sm" onClick={send} disabled={thinking || !input.trim()}>发送</button>
             <button className="btn btn-ghost btn-sm" title="清空对话" onClick={clearChat}>清</button>
           </div>

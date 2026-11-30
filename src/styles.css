@@ -227,8 +227,26 @@ p { margin: 0; }
 .msg.load .msg-bubble { background: #f2f1fa; color: var(--text); border-top-left-radius: 3px; }
 .msg.user .msg-bubble { background: var(--primary); color: #fff; border-top-right-radius: 3px; }
 .typing { color: var(--muted); letter-spacing: 2px; }
-.chat-input-row { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); }
-.chat-input-row .input { flex: 1; }
+.chat-input-row { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); align-items: center; }
+.chat-input-row .input { flex: 1; min-width: 0; }
+
+.voice-wrap { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.voice-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 1px solid var(--border); background: #fff; color: var(--primary);
+  border-radius: 10px; padding: 9px 12px; font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+.voice-btn:hover:not(:disabled) { border-color: var(--primary); }
+.voice-btn:disabled { opacity: .45; cursor: not-allowed; }
+.voice-btn-compact { padding: 0 11px; min-height: 38px; }
+.voice-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.voice-btn.listening { background: var(--primary); color: #fff; border-color: var(--primary); }
+.voice-btn.listening .voice-dot { background: #fff; animation: voice-pulse 1s infinite; }
+@keyframes voice-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .25 } }
+.voice-error { font-size: 11px; color: #d64545; white-space: nowrap; }
+.voice-error-dark { color: #ffb4b4; }
+.voice-row { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; flex-wrap: wrap; }
+.voice-tip { font-size: 11px; color: var(--muted); }
 
 /* 移动端底部导航 */
 .bottom-nav { display: none; }
@@ -336,6 +354,11 @@ p { margin: 0; }
 .room-send:hover { background: #503a8c; }
 .room-send:disabled { opacity: .45; cursor: default; }
 .room-help-btn { width: 42px; padding: 0; background: rgba(12,10,22,.86); color: #c9b8ff; }
+.voice-btn-dark {
+  background: rgba(12,10,22,.86); color: #c9b8ff; border-color: rgba(190,170,255,.3);
+}
+.voice-btn-dark:hover:not(:disabled) { border-color: #a78bfa; }
+.voice-btn-dark.listening { background: #5b43a6; color: #fff; border-color: #7963c4; }
 .room-modal-mask { position: absolute; inset: 0; background: rgba(4,3,8,.72); display: grid; place-items: center; z-index: 10; }
 .room-modal {
   width: min(420px, 88vw); background: #171326; border: 1px solid #3d3163; border-radius: 16px;

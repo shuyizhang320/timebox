@@ -1,6 +1,7 @@
 node_modules
 dist
 *.local
+*.tsbuildinfo
 .DS_Store
 .wbapp_*.genie
 .workbuddy/applications.yaml
