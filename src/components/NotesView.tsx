@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import { db } from '../db'
 import type { Note } from '../types'
 import { formatDateLabel } from '../utils'
-import { VoiceInputButton } from './VoiceInputButton'
 
 interface Props {
   notes: Note[]
@@ -42,10 +41,6 @@ export function NoteEditor({ note, onClose }: { note: Note | null; onClose: () =
           placeholder="想到什么就写下来……"
           onChange={(e) => setContent(e.target.value)}
         />
-        <div className="voice-row">
-          <VoiceInputButton value={content} onChange={setContent} />
-          <span className="voice-tip">点击开始说话，再点一次结束；识别结果会追加到文字后面。</span>
-        </div>
         <label className="field-label">标签（用顿号或逗号分隔）</label>
         <input
           className="input"

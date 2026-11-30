@@ -10,7 +10,6 @@ import {
 } from '../character'
 import type { Emotion, OutfitId, PlaceId, TodId } from '../character'
 import type { useCompanion } from '../useCompanion'
-import { VoiceInputButton } from './VoiceInputButton'
 
 type Companion = ReturnType<typeof useCompanion>
 
@@ -161,7 +160,6 @@ export function RoomView({ companion, onExit }: Props) {
           disabled={thinking}
           autoFocus
         />
-        <VoiceInputButton value={input} onChange={setInput} disabled={thinking} compact dark />
         <button className="room-send" onClick={send} disabled={thinking || !input.trim()}>发送</button>
         <button className="room-help-btn" onClick={() => setShowHelp(true)} title="指令帮助">?</button>
       </div>
