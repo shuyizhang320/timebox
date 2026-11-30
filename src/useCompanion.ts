@@ -15,6 +15,8 @@ export interface CompanionMeta {
   chat: ChatMessage[]
   /** 0 = 还在等她回答“你爱我吗”；1 = 开场完成 */
   introStage: number
+  /** 最近一次开场重置的本地日期（YYYY-MM-DD），用于每天刷新一次告白 */
+  introDate: string
   apiKey: string
   baseUrl: string
   model: string
@@ -26,6 +28,7 @@ const DEFAULT_META: CompanionMeta = {
   persona: '',
   chat: [],
   introStage: 0,
+  introDate: '',
   apiKey: '',
   baseUrl: 'https://api.deepseek.com/anthropic',
   model: 'deepseek-flash',
@@ -33,15 +36,24 @@ const DEFAULT_META: CompanionMeta = {
 }
 
 const ROOM_INTRO: ChatMessage[] = [
-  { role: 'assistant', content: '（他抬头看见你，眼睛亮了一下，笑了。）', face: 'blush_smile' },
-  { role: 'assistant', content: '抒意，我爱你。', face: 'blush_smile' },
-  { role: 'assistant', content: '你爱我吗？', face: 'blush_smile' },
+  { role: 'assistant', content: '（他抬头看见你，眼睛亮了一下，笑着走近。）', face: 'blush_smile' },
+  { role: 'assistant', content: '抒意，我爱你。你爱我吗？', face: 'blush_smile' },
 ]
 
 const INTRO_BLUSH: ChatMessage[] = [
-  { role: 'assistant', content: '（他愣了一下，笑了。耳尖红起来。）', face: 'blush_smile' },
-  { role: 'assistant', content: '……嗯。那我一直在这里。', face: 'blush_smile' },
+  { role: 'assistant', content: '（他愣了一下，耳尖红起来，然后笑了。）', face: 'blush_smile' },
+  { role: 'assistant', content: '我也爱你。', face: 'blush_smile' },
 ]
+
+/** 本地日期，不用 UTC，避免跨时区在错误的时间刷新 */
+function localDateKey(d = new Date()): string {
+  const y = d.getFullYear()
+  const m = `${d.getMonth() + 1}`.padStart(2, '0')
+  const day = `${d.getDate()}`.padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+const DAILY_GREETING = '抒意，我爱你。你爱我吗？'
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
@@ -105,8 +117,13 @@ export function useCompanion() {
       // 兼容旧版本：把房间页独立的对话记录并入同一份记录
       const legacy = (stored as Partial<CompanionMeta> & { roomChat?: ChatMessage[] }).roomChat
       if (!loaded.chat.length && legacy?.length) loaded.chat = legacy
-      const fresh = loaded.chat.length === 0
-      if (fresh) loaded.chat = [...ROOM_INTRO]
+      // 每天刷新一次：日期变了就从 Load 的告白重新开始
+      const today = localDateKey()
+      const fresh = loaded.introDate !== today
+      if (fresh) {
+        loaded.chat = [...ROOM_INTRO]
+        loaded.introDate = today
+      }
       // 旧记录没有表情标签，按台词内容重新推断一次，并打破连续多轮同一张脸
       const seen: ChatMessage[] = []
       loaded.chat = loaded.chat.map((m) => {
@@ -121,13 +138,19 @@ export function useCompanion() {
       delete (loaded as Partial<CompanionMeta> & { roomChat?: ChatMessage[] }).roomChat
       void db.meta.put({ key: 'companion', value: loaded })
       setMeta(loaded)
+      if (fresh) {
+        setState({ face: 'blush_smile', line: DAILY_GREETING, lineAt: Date.now() })
+      } else {
+        const l = LINES.appOpen
+        setState({ face: l.face, line: pick(l.text), lineAt: Date.now() })
+      }
+    }).catch(() => {
+      const l = LINES.appOpen
+      setState({ face: l.face, line: pick(l.text), lineAt: Date.now() })
     })
     void fetch(PERSONA_URL).then((r) => r.text()).then((t) => {
       setMeta((prev) => ({ ...prev, persona: t.trim() }))
     }).catch(() => {})
-    // 首次打招呼
-    const l = LINES.appOpen
-    setState({ face: l.face, line: pick(l.text), lineAt: Date.now() })
   }, [])
 
   const saveMeta = useCallback((next: CompanionMeta) => {
@@ -138,6 +161,31 @@ export function useCompanion() {
   const say = useCallback((face: Emotion, text: string) => {
     setState({ face, line: text, lineAt: Date.now() })
   }, [])
+
+  const metaRef = useRef(meta)
+  useEffect(() => { metaRef.current = meta }, [meta])
+
+  /** 应用一直开着跨过零点时，也会在当天第一次互动前重置告白 */
+  useEffect(() => {
+    const checkDaily = () => {
+      const today = localDateKey()
+      const cur = metaRef.current
+      if (!cur.introDate || cur.introDate === today) return
+      const next: CompanionMeta = { ...cur, chat: [...ROOM_INTRO], introStage: 0, introDate: today }
+      metaRef.current = next
+      saveMeta(next)
+      say('blush_smile', DAILY_GREETING)
+    }
+    checkDaily()
+    const id = window.setInterval(checkDaily, 60_000)
+    window.addEventListener('focus', checkDaily)
+    document.addEventListener('visibilitychange', checkDaily)
+    return () => {
+      window.clearInterval(id)
+      window.removeEventListener('focus', checkDaily)
+      document.removeEventListener('visibilitychange', checkDaily)
+    }
+  }, [saveMeta, say])
 
   /** 开场：她回答“你爱我吗”之后，他会笑着脸红，再进入日常对话 */
   const answerIntro = useCallback((userText: string) => {
@@ -212,8 +260,8 @@ export function useCompanion() {
   }, [meta, saveMeta, say, answerIntro])
 
   const clearChat = useCallback(() => {
-    saveMeta({ ...meta, chat: [...ROOM_INTRO], introStage: 0 })
-    say('blush_smile', '抒意，我爱你。')
+    saveMeta({ ...meta, chat: [...ROOM_INTRO], introStage: 0, introDate: localDateKey() })
+    say('blush_smile', DAILY_GREETING)
   }, [meta, saveMeta, say])
 
   /** 房间页对话：与浮窗共用同一份记录，并额外带上当前场景信息 */
@@ -263,8 +311,9 @@ export function useCompanion() {
   }, [meta, saveMeta, say, answerIntro])
 
   const clearRoomChat = useCallback(() => {
-    saveMeta({ ...meta, chat: [...ROOM_INTRO], introStage: 0 })
-  }, [meta, saveMeta])
+    saveMeta({ ...meta, chat: [...ROOM_INTRO], introStage: 0, introDate: localDateKey() })
+    say('blush_smile', DAILY_GREETING)
+  }, [meta, saveMeta, say])
 
   /** 房间里的旁白 / 系统提示，不调用模型 */
   const pushRoomLine = useCallback((content: string, face: Emotion = 'normal') => {

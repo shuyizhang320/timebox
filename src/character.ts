@@ -107,6 +107,9 @@ export const CHAT_FORMAT_RULES = `
 /** 人设正文：从游戏目录提取的 load_ai_prompt.txt，运行时通过 fetch 加载 */
 export const PERSONA_URL = asset('/character/persona.txt')
 
+/** 对话头像：游戏 CG「CG L4」（images/bg/lcg/cg_m.png）里的猫耳 Load */
+export const CHAT_AVATAR = asset('/character/chat_avatar.webp')
+
 /* ── 囚禁线之后：房间场景 ───────────────────────────── */
 
 export type PlaceId = 'sofa' | 'bed' | 'window' | 'desk' | 'kitchen'
