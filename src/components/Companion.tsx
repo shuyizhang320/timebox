@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FACES } from '../character'
+import { roomFaceUrl } from '../character'
 import type { Emotion } from '../character'
 import type { useCompanion } from '../useCompanion'
 
@@ -19,6 +19,8 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
   const bottomRef = useRef<HTMLDivElement>(null)
+  // 全局浮窗统一用制服微笑立绘，和房间页的「学生会长制服」保持一致
+  const uniformSmile = roomFaceUrl('smile', 'uniform')
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -43,7 +45,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
             </div>
           )}
           <div className="companion-avatar">
-            <img src={FACES[state.face]} alt="Load" loading="lazy" />
+            <img src={uniformSmile} alt="Load" loading="lazy" />
           </div>
         </div>
       )}
@@ -52,7 +54,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
         <div className="chat-panel">
           <div className="chat-header">
             <div className="chat-ident">
-              <img src={FACES[state.face]} alt="Load" />
+              <img src={uniformSmile} alt="Load" />
               <div>
                 <div className="chat-name">Load</div>
                 <div className="chat-sub">{context}</div>
@@ -87,20 +89,20 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
           <div className="chat-messages">
             {meta.chat.length === 0 && (
               <div className="chat-empty">
-                <img src={FACES.smile} alt="Load" />
+                <img src={uniformSmile} alt="Load" />
                 <p>……你来了。</p>
                 <p className="chat-empty-sub">想说什么，就打出来吧。这里和「Load 的房间」是同一份对话。</p>
               </div>
             )}
             {meta.chat.map((m, i) => (
               <div key={i} className={m.role === 'user' ? 'msg user' : 'msg load'}>
-                {m.role === 'assistant' && <img className="msg-avatar" src={FACES[(m.face as Emotion) ?? 'normal']} alt="" />}
+                {m.role === 'assistant' && <img className="msg-avatar" src={roomFaceUrl(((m.face as Emotion) ?? 'normal'), 'uniform')} alt="" />}
                 <div className="msg-bubble">{m.content}</div>
               </div>
             ))}
             {thinking && (
               <div className="msg load">
-                <img className="msg-avatar" src={FACES[state.face]} alt="" />
+                <img className="msg-avatar" src={uniformSmile} alt="" />
                 <div className="msg-bubble typing">……</div>
               </div>
             )}
