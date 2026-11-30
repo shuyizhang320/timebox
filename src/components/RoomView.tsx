@@ -1,0 +1,202 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  OUTFIT_LABEL,
+  PLACE_ORDER,
+  ROOM_PLACES,
+  TOD_LABEL,
+  roomBgUrl,
+  roomFaceUrl,
+  roomSceneText,
+} from '../character'
+import type { Emotion, OutfitId, PlaceId, TodId } from '../character'
+import type { useCompanion } from '../useCompanion'
+
+type Companion = ReturnType<typeof useCompanion>
+
+interface Props {
+  companion: Companion
+  onExit: () => void
+}
+
+const TOD_ORDER: TodId[] = ['day', 'dusk', 'night']
+
+function nowTod(): TodId {
+  const h = new Date().getHours()
+  if (h >= 6 && h < 16) return 'day'
+  if (h >= 16 && h < 19) return 'dusk'
+  return 'night'
+}
+
+export function RoomView({ companion, onExit }: Props) {
+  const { meta, thinking, roomAsk, pushRoomLine, clearRoomChat, setApiConfig } = companion
+  const [place, setPlace] = useState<PlaceId>('sofa')
+  const [tod, setTod] = useState<TodId>(nowTod)
+  const [outfit, setOutfit] = useState<OutfitId>(() => (
+    new URLSearchParams(window.location.search).get('outfit') === 'uniform' ? 'uniform' : 'home'
+  ))
+  const [input, setInput] = useState('')
+  const [configOpen, setConfigOpen] = useState(false)
+  const [showHelp, setShowHelp] = useState(false)
+  const [key, setKey] = useState(meta.apiKey)
+  const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
+  const [model, setModel] = useState(meta.model)
+  const logRef = useRef<HTMLDivElement>(null)
+
+  const chat = meta.chat ?? []
+  // 对话框始终显示最新一条回复；括号里的动作描写也当作旁白显示在这里
+  const latest = [...chat].reverse().find((m) => m.role === 'assistant')
+  const isNarration = !(latest?.content.replace(/（[^）]*）/g, '').trim())
+  const face = ((latest?.face as Emotion) || 'blush_smile') as Emotion
+
+  useEffect(() => {
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
+  }, [chat.length, thinking])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onExit() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onExit])
+
+  const send = () => {
+    const text = input.trim()
+    if (!text || thinking) return
+    setInput('')
+
+    if (/^\/(帮助|help)$/i.test(text)) {
+      setShowHelp(true)
+      return
+    }
+    if (/^\/(场景|place)$/i.test(text)) {
+      const next = PLACE_ORDER[(PLACE_ORDER.indexOf(place) + 1) % PLACE_ORDER.length]
+      setPlace(next)
+      pushRoomLine(`（你们换到了${ROOM_PLACES[next].label}。）`)
+      return
+    }
+    if (/^\/(时间|tod)$/i.test(text)) {
+      const next = TOD_ORDER[(TOD_ORDER.indexOf(tod) + 1) % TOD_ORDER.length]
+      setTod(next)
+      pushRoomLine(`（${TOD_LABEL[next]}。）`)
+      return
+    }
+    if (/^\/(状态|status)$/i.test(text)) {
+      pushRoomLine(`（${ROOM_PLACES[place].label}；${TOD_LABEL[tod]}；${OUTFIT_LABEL[outfit]}。）`)
+      return
+    }
+    if (/^\/(清除|clear)$/i.test(text)) {
+      clearRoomChat()
+      return
+    }
+    if (/^\/(设置|config)$/i.test(text)) {
+      setKey(meta.apiKey); setBaseUrl(meta.baseUrl); setModel(meta.model)
+      setConfigOpen(true)
+      return
+    }
+
+    void roomAsk(text, roomSceneText(place, tod, outfit))
+  }
+
+  return (
+    <div className="room-scene">
+      <div className="room-bg" style={{ backgroundImage: `url(${roomBgUrl(place, tod)})` }} />
+      <div className="room-shade" />
+      <img className="room-character" src={roomFaceUrl(face, outfit, thinking)} alt="Load" draggable={false} />
+
+      <div className="room-topbar">
+        <button className="room-back" onClick={onExit}>← 返回</button>
+        <div className="room-title">Load 的房间<span>囚禁线之后</span></div>
+        <div className="room-top-actions">
+          <select
+            className="room-select"
+            value={place}
+            onChange={(e) => { setPlace(e.target.value as PlaceId); pushRoomLine(`（你们换到了${ROOM_PLACES[e.target.value as PlaceId].label}。）`) }}
+          >
+            {PLACE_ORDER.map((p) => <option key={p} value={p}>{ROOM_PLACES[p].label}</option>)}
+          </select>
+          <select
+            className="room-select"
+            value={tod}
+            onChange={(e) => { setTod(e.target.value as TodId); pushRoomLine(`（${TOD_LABEL[e.target.value as TodId]}。）`) }}
+          >
+            {TOD_ORDER.map((t) => <option key={t} value={t}>{TOD_LABEL[t]}</option>)}
+          </select>
+          <button
+            className="room-select"
+            title="换衣服"
+            onClick={() => {
+              const next: OutfitId = outfit === 'home' ? 'uniform' : 'home'
+              setOutfit(next)
+              pushRoomLine(`（他换了身${OUTFIT_LABEL[next]}。）`)
+            }}
+          >
+            {outfit === 'home' ? '家居服' : '制服'}
+          </button>
+          <button className="room-icon" title="设置" onClick={() => { setKey(meta.apiKey); setBaseUrl(meta.baseUrl); setModel(meta.model); setConfigOpen(true) }}>⚙</button>
+        </div>
+      </div>
+
+      <div className="room-log" ref={logRef}>
+        {chat.slice(-10).map((m, i) => (
+          <div key={i} className={m.role === 'user' ? 'room-log-user' : 'room-log-load'}>{m.content}</div>
+        ))}
+        {thinking && <div className="room-log-load room-typing">……</div>}
+      </div>
+
+      <div className="room-dialogue">
+        <div className="dlg-name">{isNarration ? '' : 'Load'}</div>
+        <div className={isNarration ? 'dlg-text dlg-aside' : 'dlg-text'}>
+          {thinking ? '……' : (latest?.content ?? '……你来了。')}
+        </div>
+        <div className="dlg-next">▼</div>
+      </div>
+
+      <div className="room-inputbar">
+        <input
+          className="room-input"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
+          placeholder="输入想说的话…　/帮助 查看指令"
+          disabled={thinking}
+          autoFocus
+        />
+        <button className="room-send" onClick={send} disabled={thinking || !input.trim()}>发送</button>
+        <button className="room-help-btn" onClick={() => setShowHelp(true)} title="指令帮助">?</button>
+      </div>
+
+      {showHelp && (
+        <div className="room-modal-mask" onClick={() => setShowHelp(false)}>
+          <div className="room-modal" onClick={(e) => e.stopPropagation()}>
+            <h3>房间里的指令</h3>
+            <p>/场景　换个位置（沙发 → 卧室 → 窗边 → 书桌 → 厨房）</p>
+            <p>/时间　切换白天 / 傍晚 / 夜里</p>
+            <p>/状态　查看此刻的场景</p>
+            <p>/设置　填写大模型 API Key</p>
+            <p>/清除　清空对话（浮窗和房间共用同一份记录）</p>
+            <p>/帮助　显示这条帮助</p>
+            <button className="room-modal-btn" onClick={() => setShowHelp(false)}>知道了</button>
+          </div>
+        </div>
+      )}
+
+      {configOpen && (
+        <div className="room-modal-mask" onClick={() => setConfigOpen(false)}>
+          <div className="room-modal" onClick={(e) => e.stopPropagation()}>
+            <h3>连接 Load</h3>
+            <label>API Key</label>
+            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-..." />
+            <label>接口地址</label>
+            <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+            <label>模型</label>
+            <input value={model} onChange={(e) => setModel(e.target.value)} />
+            <p className="room-modal-hint">默认 DeepSeek 的 Anthropic 兼容接口。人设取自游戏里的设定文档。</p>
+            <div className="room-modal-row">
+              <button className="room-modal-btn" onClick={() => setConfigOpen(false)}>取消</button>
+              <button className="room-modal-btn primary" onClick={() => { setApiConfig(key, baseUrl, model); setConfigOpen(false) }}>保存</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
