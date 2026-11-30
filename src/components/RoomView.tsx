@@ -10,6 +10,7 @@ import {
 } from '../character'
 import type { Emotion, OutfitId, PlaceId, TodId } from '../character'
 import type { useCompanion } from '../useCompanion'
+import { useKeyboardInset } from '../useKeyboardInset'
 
 type Companion = ReturnType<typeof useCompanion>
 
@@ -28,6 +29,7 @@ function nowTod(): TodId {
 }
 
 export function RoomView({ companion, onExit }: Props) {
+  useKeyboardInset()
   const { meta, thinking, roomAsk, pushRoomLine, clearRoomChat, setApiConfig } = companion
   const [place, setPlace] = useState<PlaceId>('sofa')
   const [tod, setTod] = useState<TodId>(nowTod)
