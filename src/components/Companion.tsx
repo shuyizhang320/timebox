@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { CHAT_AVATAR } from '../character'
 import type { useCompanion } from '../useCompanion'
 
@@ -10,6 +11,21 @@ interface Props {
   onEnterRoom: () => void
 }
 
+interface FloatPos { x: number; y: number }
+
+const POS_KEY = 'timebox:companion-float-pos'
+
+function loadFloatPos(): FloatPos | null {
+  try {
+    const raw = localStorage.getItem(POS_KEY)
+    if (!raw) return null
+    const p = JSON.parse(raw) as FloatPos
+    return typeof p.x === 'number' && typeof p.y === 'number' ? p : null
+  } catch {
+    return null
+  }
+}
+
 export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
   const { state, meta, panelOpen, thinking, setPanelOpen, chat, setApiConfig, clearChat } = companion
   const [input, setInput] = useState('')
@@ -18,10 +34,85 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const [floatPos, setFloatPos] = useState<FloatPos | null>(loadFloatPos)
+  const floatRef = useRef<HTMLDivElement>(null)
+  const posRef = useRef<FloatPos | null>(floatPos)
+  const dragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    originX: number
+    originY: number
+    moved: boolean
+  } | null>(null)
+
+  useEffect(() => {
+    const onResize = () => {
+      const p = posRef.current
+      const el = floatRef.current
+      if (!p || !el) return
+      const x = Math.max(4, Math.min(p.x, window.innerWidth - el.offsetWidth - 4))
+      const y = Math.max(4, Math.min(p.y, window.innerHeight - el.offsetHeight - 4))
+      if (x !== p.x || y !== p.y) {
+        const next = { x, y }
+        posRef.current = next
+        setFloatPos(next)
+        try { localStorage.setItem(POS_KEY, JSON.stringify(next)) } catch { /* 忽略隐私模式 */ }
+      }
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [meta.chat, thinking])
+
+  const onFloatPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const origin = posRef.current ?? { x: rect.left, y: rect.top }
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: origin.x,
+      originY: origin.y,
+      moved: false,
+    }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  const onFloatPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
+    const dx = e.clientX - d.startX
+    const dy = e.clientY - d.startY
+    if (!d.moved && Math.hypot(dx, dy) < 6) return
+    d.moved = true
+    const el = floatRef.current
+    if (!el) return
+    const x = Math.max(4, Math.min(window.innerWidth - el.offsetWidth - 4, d.originX + dx))
+    const y = Math.max(4, Math.min(window.innerHeight - el.offsetHeight - 4, d.originY + dy))
+    const next = { x, y }
+    posRef.current = next
+    setFloatPos(next)
+  }
+
+  const onFloatPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
+    dragRef.current = null
+    try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* 已释放 */ }
+    if (!d.moved) {
+      setPanelOpen(true)
+      return
+    }
+    const p = posRef.current
+    if (p) {
+      try { localStorage.setItem(POS_KEY, JSON.stringify(p)) } catch { /* 忽略隐私模式 */ }
+    }
+  }
 
   const send = () => {
     const text = input.trim()
@@ -33,7 +124,21 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
   return (
     <>
       {!panelOpen && (
-        <div className="companion-float" onClick={() => setPanelOpen(true)}>
+        <div
+          ref={floatRef}
+          className="companion-float"
+          role="button"
+          tabIndex={0}
+          aria-label="打开和 Load 的对话；可拖动位置"
+          style={floatPos ? { left: floatPos.x, top: floatPos.y, right: 'auto', bottom: 'auto' } : undefined}
+          onPointerDown={onFloatPointerDown}
+          onPointerMove={onFloatPointerMove}
+          onPointerUp={onFloatPointerUp}
+          onPointerCancel={() => { dragRef.current = null }}
+          onKeyDown={(e: ReactKeyboardEvent<HTMLDivElement>) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPanelOpen(true) }
+          }}
+        >
           {state.line && (
             <div className="companion-bubble">
               <span className="bubble-name">Load</span>

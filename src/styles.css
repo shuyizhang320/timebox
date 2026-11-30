@@ -183,7 +183,13 @@ p { margin: 0; }
 .sync-toast { position: fixed; right: 24px; bottom: 24px; background: #23252e; color: #fff; font-size: 12px; padding: 9px 14px; border-radius: 8px; opacity: .85; z-index: 40; }
 
 /* 角色陪伴 */
-.companion-float { position: fixed; right: 22px; bottom: 22px; z-index: 30; display: flex; align-items: flex-end; gap: 10px; cursor: pointer; }
+.companion-float {
+  position: fixed; right: 22px; bottom: 22px; z-index: 30;
+  display: flex; align-items: flex-end; gap: 10px;
+  cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.companion-float:active { cursor: grabbing; }
+.companion-float:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; border-radius: 16px; }
 .companion-avatar {
   width: 92px; height: 120px; border-radius: 14px; overflow: hidden;
   background: #eceaf8; border: 2px solid #fff; box-shadow: 0 6px 24px rgba(40,35,90,.2);
