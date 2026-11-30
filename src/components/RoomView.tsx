@@ -39,6 +39,7 @@ export function RoomView({ companion, onExit }: Props) {
   const [input, setInput] = useState('')
   const [configOpen, setConfigOpen] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
+  const [showLog, setShowLog] = useState(false)
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
@@ -51,8 +52,8 @@ export function RoomView({ companion, onExit }: Props) {
   const face = ((latest?.face as Emotion) || 'blush_smile') as Emotion
 
   useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
-  }, [chat.length, thinking])
+    if (showLog) logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
+  }, [chat.length, thinking, showLog])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onExit() }
@@ -108,6 +109,14 @@ export function RoomView({ companion, onExit }: Props) {
         <button className="room-back" onClick={onExit}>← 返回</button>
         <div className="room-title">Load 的房间<span>囚禁线之后</span></div>
         <div className="room-top-actions">
+          <button
+            className={`room-select room-log-toggle${showLog ? ' active' : ''}`}
+            title="显示 / 隐藏聊天记录"
+            aria-pressed={showLog}
+            onClick={() => setShowLog((v) => !v)}
+          >
+            聊天记录
+          </button>
           <select
             className="room-select"
             value={place}
@@ -137,12 +146,18 @@ export function RoomView({ companion, onExit }: Props) {
         </div>
       </div>
 
-      <div className="room-log" ref={logRef}>
-        {chat.slice(-10).map((m, i) => (
-          <div key={i} className={m.role === 'user' ? 'room-log-user' : 'room-log-load'}>{m.content}</div>
-        ))}
-        {thinking && <div className="room-log-load room-typing">……</div>}
-      </div>
+      {showLog && (
+        <div className="room-log" ref={logRef}>
+          <div className="room-log-head">
+            <span>聊天记录</span>
+            <button className="room-log-close" onClick={() => setShowLog(false)}>关闭 ✕</button>
+          </div>
+          {chat.slice(-10).map((m, i) => (
+            <div key={i} className={`log-line ${m.role === 'user' ? 'room-log-user' : 'room-log-load'}`}>{m.content}</div>
+          ))}
+          {thinking && <div className="log-line room-log-load room-typing">……</div>}
+        </div>
+      )}
 
       <div className="room-dialogue">
         <div className="dlg-name">{isNarration ? '' : 'Load'}</div>
@@ -176,6 +191,7 @@ export function RoomView({ companion, onExit }: Props) {
             <p>/设置　填写大模型 API Key</p>
             <p>/清除　清空对话（浮窗和房间共用同一份记录）</p>
             <p>/帮助　显示这条帮助</p>
+            <p>顶部「聊天记录」按钮可展开 / 收起历史气泡，默认收起以免挡住人物。</p>
             <button className="room-modal-btn" onClick={() => setShowHelp(false)}>知道了</button>
           </div>
         </div>

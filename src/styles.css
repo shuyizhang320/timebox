@@ -292,14 +292,22 @@ p { margin: 0; }
 }
 .room-select option { background: #171326; }
 .room-icon:hover, .room-select:hover { border-color: #a78bfa; }
+.room-log-toggle.active { background: #4c3a82; border-color: #a78bfa; color: #fff; }
 .room-log {
   position: absolute; left: 50%; transform: translateX(-50%); top: 68px;
-  width: min(720px, 88vw); max-height: 150px; overflow-y: auto;
+  width: min(720px, 88vw); max-height: 190px; overflow-y: auto;
   display: flex; flex-direction: column; gap: 4px; padding: 6px 10px;
-  font-size: 12px; line-height: 1.55; text-shadow: 0 1px 4px #000; opacity: .68;
+  font-size: 12px; line-height: 1.55; text-shadow: 0 1px 4px #000;
+  background: rgba(8,6,14,.62); border: 1px solid rgba(190,170,255,.22); border-radius: 12px;
   scrollbar-width: thin;
 }
-.room-log > div { padding: 3px 8px; border-radius: 8px; background: rgba(8,6,14,.34); white-space: pre-wrap; }
+.room-log-head {
+  position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center;
+  padding: 2px 8px 5px; color: #b9a2ff; font-size: 12px;
+  background: rgba(8,6,14,.92); border-bottom: 1px solid rgba(190,170,255,.16);
+}
+.room-log-close { border: 0; background: transparent; color: #cbbcff; font-size: 11px; cursor: pointer; padding: 2px 4px; }
+.room-log .log-line { padding: 3px 8px; border-radius: 8px; background: rgba(8,6,14,.42); white-space: pre-wrap; }
 .room-log-user { align-self: flex-end; color: #dcd3ff; }
 .room-log-load { align-self: flex-start; }
 .room-typing { letter-spacing: 2px; color: #b9aee0; }
@@ -378,7 +386,7 @@ p { margin: 0; }
     flex: 0 0 auto; padding: 6px 8px; font-size: 11px; white-space: nowrap;
   }
   .room-icon { width: 36px; text-align: center; }
-  .room-log { top: 106px; width: 92vw; max-height: 118px; font-size: 11px; }
+  .room-log { top: 106px; width: 92vw; max-height: 150px; font-size: 11px; }
   .room-character { height: min(140vh, 205vw); }
   .room-dialogue { width: 92vw; min-height: 76px; padding: 10px 18px 16px; }
   .dlg-name { font-size: 12px; margin-bottom: 5px; }
