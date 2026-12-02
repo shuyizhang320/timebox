@@ -64,6 +64,15 @@ function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
 }
 
+/** 悬浮气泡取最后一次回复的末尾台词；纯动作旁白跳过 */
+function lastSpokenLine(text: string): string {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!/^（.*）$/.test(lines[i]) && !/^\(.*\)$/.test(lines[i])) return lines[i]
+  }
+  return lines[lines.length - 1] ?? text
+}
+
 /** 模型没给表情标签时，按台词内容猜一个表情，避免脸一直不变 */
 function inferFace(text: string): Emotion {
   // 只有明确生气才用 angry；单纯的皱眉是担心，不是发火
@@ -294,7 +303,7 @@ export function useCompanion() {
       const assistantMsg: ChatMessage = { role: 'assistant', content: reply, face: finalFace }
       const next = { ...meta, chat: [...history, assistantMsg] }
       saveMeta(next)
-      say(finalFace, reply.split('\n')[0])
+      say(finalFace, lastSpokenLine(reply))
       setThinking(false)
     } catch {
       setThinking(false)
@@ -345,7 +354,7 @@ export function useCompanion() {
       const { face, reply } = parseReply(raw)
       const finalFace = stabilizeFace(face, history, reply)
       saveMeta({ ...meta, chat: [...history, { role: 'assistant', content: reply, face: finalFace }] })
-      say(finalFace, reply.split('\n')[0])
+      say(finalFace, lastSpokenLine(reply))
     } catch {
       saveMeta({ ...meta, chat: [...history, { role: 'assistant', content: '……信号不太好。再说一次？', face: 'worry' }] })
       say('worry', '……信号不太好。再说一次？')

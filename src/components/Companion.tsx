@@ -35,7 +35,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const messagesRef = useRef<HTMLDivElement>(null)
   const shownChat = logDate === 'today'
     ? meta.chat
     : (chatHistory.find((h) => h.date === logDate)?.messages ?? [])
@@ -69,9 +69,12 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  // 面板每次打开、切日期或有新消息时，都直接定位到最新一条
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [shownChat, logDate, thinking])
+    if (!panelOpen) return
+    const el = messagesRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [panelOpen, shownChat, logDate, thinking])
 
   const onFloatPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
@@ -203,7 +206,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
             </select>
           </div>
 
-          <div className="chat-messages">
+          <div className="chat-messages" ref={messagesRef}>
             {shownChat.length === 0 && (
               <div className="chat-empty">
                 <img src={CHAT_AVATAR} alt="Load" />
@@ -223,7 +226,6 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
                 <div className="msg-bubble typing">……</div>
               </div>
             )}
-            <div ref={bottomRef} />
           </div>
 
           <div className="chat-input-row">
