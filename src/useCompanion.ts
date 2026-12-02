@@ -61,19 +61,24 @@ function pick<T>(arr: T[]): T {
 
 /** 模型没给表情标签时，按台词内容猜一个表情，避免脸一直不变 */
 function inferFace(text: string): Emotion {
-  if (/皱眉|生气|不高兴|恼火|冷冷地|不满/.test(text)) return 'angry'
+  // 只有明确生气才用 angry；单纯的皱眉是担心，不是发火
+  if (/生气|恼火|冷冷地|不满|发火/.test(text)) return 'angry'
   // 脸红的写法很多，全部归到 blush_smile，避免旁白写着耳朵红、立绘却还是冷脸
   if (/脸红|耳尖红|耳朵红|耳根红|红透|红起来|脸颊|发烫|害羞|羞得/.test(text)) return 'blush_smile'
+  // 担心、皱眉、怕被丢下：用稍微皱眉的表情
+  if (/皱眉|眉头|担心|不安|难过|委屈|害怕|怕你不要|怕你离开|不要走|会不会离开|不要丢下|还能见到|见到你吗|你会后悔|你后悔吗/.test(text)) return 'worry'
   if (/爱你|喜欢你|我爱你|一直陪|在一起|只属于你|想你/.test(text)) return 'blush_smile'
   if (/笑|开心|高兴|欢喜/.test(text)) return 'happy'
-  if (/担心|不安|难过|委屈|害怕/.test(text)) return 'worry'
   if (/无奈|算了|由你|随便/.test(text)) return 'okfine'
   if (/温柔|慢慢|轻轻|小心|照顾/.test(text)) return 'gentle'
-  return 'normal'
+  // 跟他说话时总是带笑：没有明确情绪就默认微笑，不要退回冷脸
+  return 'smile'
 }
 
 /** 防止表情连续几轮卡在同一张脸上 */
 function stabilizeFace(face: Emotion, history: ChatMessage[], reply: string): Emotion {
+  // 微笑是他的常态，可以一直连着用，不参与防重复轮换
+  if (face === 'smile') return face
   const recent = history.filter((m) => m.role === 'assistant').slice(-2)
   if (recent.length < 2 || !recent.every((m) => m.face === face)) return face
   const inferred = inferFace(reply)
@@ -318,8 +323,8 @@ export function useCompanion() {
     say('blush_smile', DAILY_GREETING)
   }, [meta, saveMeta, say])
 
-  /** 房间里的旁白 / 系统提示，不调用模型 */
-  const pushRoomLine = useCallback((content: string, face: Emotion = 'normal') => {
+  /** 房间里的旁白 / 系统提示，不调用模型。默认温柔微笑，让换场景/换衣服时第一眼是笑着的 */
+  const pushRoomLine = useCallback((content: string, face: Emotion = 'smile') => {
     saveMeta({ ...meta, chat: [...meta.chat, { role: 'assistant', content, face }] })
   }, [meta, saveMeta])
 

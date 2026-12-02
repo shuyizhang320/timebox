@@ -56,10 +56,11 @@ function splitDialogue(raw: string): DialogueSegment[] {
 
 /** 表情跟着当前显示的这一句走：旁白写耳朵红，立绘就要脸红 */
 function faceForSegment(text: string, fallback: Emotion): Emotion {
+  if (/生气|恼火|冷冷地|不满|发火/.test(text)) return 'angry'
   if (/脸红|耳尖红|耳朵红|耳根红|红透|红起来|脸颊|发烫|害羞|羞得/.test(text)) return 'blush_smile'
+  // 皱眉归到担心，不要误判成生气
+  if (/皱眉|眉头|担心|不安|难过|委屈|害怕|怕你不要|怕你离开|不要走|会不会离开|不要丢下|还能见到|见到你吗|你会后悔|你后悔吗/.test(text)) return 'worry'
   if (/笑|开心|高兴|欢喜/.test(text)) return 'happy'
-  if (/难过|委屈|不安|害怕|担心/.test(text)) return 'worry'
-  if (/皱眉|生气|不高兴|恼火/.test(text)) return 'angry'
   if (/轻轻|温柔|小心|慢慢/.test(text)) return 'gentle'
   return fallback
 }
