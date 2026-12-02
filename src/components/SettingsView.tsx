@@ -54,7 +54,7 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
   const doImport = async (file: File) => {
     try {
       const result = await importAll(await file.text())
-      flash(`导入成功：${result.records} 条时间记录、${result.tasks} 项计划、${result.notes} 条随记`)
+      flash(`导入成功：${result.records} 条时间记录、${result.tasks} 项计划、${result.notes} 条随记、${result.chatHistory} 天聊天记录`)
       window.location.reload()
     } catch {
       flash('导入失败：文件格式不对')
@@ -151,6 +151,7 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
 
       <section className="settings-card">
         <h2>番茄钟时长</h2>
+        <p className="settings-hint">这里是默认时长。想这一次换成 25 分钟、下一次再换回 20 分钟，直接在番茄钟页面改「本轮时长」即可。</p>
         <div className="form-row">
           <div>
             <label className="field-label" htmlFor="focus-min">专注（分钟）</label>

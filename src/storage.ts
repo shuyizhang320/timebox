@@ -81,7 +81,7 @@ export async function restoreFromFolder(): Promise<{ ok: boolean; message: strin
     }
     if (text === null) throw new Error('没有找到备份文件')
     const result = await importAll(text)
-    return { ok: true, message: `已恢复 ${result.records} 条记录、${result.tasks} 项计划、${result.notes} 条随记` }
+    return { ok: true, message: `已恢复 ${result.records} 条记录、${result.tasks} 项计划、${result.notes} 条随记、${result.chatHistory} 天聊天记录` }
   } catch {
     return { ok: false, message: '读取失败：文件夹里还没有备份文件' }
   }

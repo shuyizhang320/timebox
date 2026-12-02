@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { db } from './db'
+import { db, type ChatHistoryRecord } from './db'
 import { CHAT_FORMAT_RULES, FACES, LINES, PERSONA_URL } from './character'
 import type { ChatMessage, Emotion } from './character'
 
@@ -15,7 +15,7 @@ export interface CompanionMeta {
   chat: ChatMessage[]
   /** 0 = 还在等她回答“你爱我吗”；1 = 开场完成 */
   introStage: number
-  /** 最近一次开场重置的本地日期（YYYY-MM-DD），用于每天刷新一次告白 */
+  /** 最近一次开场重置的 Load 日期（YYYY-MM-DD，凌晨 4 点分界） */
   introDate: string
   apiKey: string
   baseUrl: string
@@ -45,12 +45,17 @@ const INTRO_BLUSH: ChatMessage[] = [
   { role: 'assistant', content: '我也爱你。', face: 'blush_smile' },
 ]
 
-/** 本地日期，不用 UTC，避免跨时区在错误的时间刷新 */
-function localDateKey(d = new Date()): string {
-  const y = d.getFullYear()
-  const m = `${d.getMonth() + 1}`.padStart(2, '0')
-  const day = `${d.getDate()}`.padStart(2, '0')
-  return `${y}-${m}-${day}`
+/**
+ * Load 的一天：本地凌晨 4 点才换新的一天。
+ * 04:00 之前仍算前一天，告白开场和聊天归档都按这个日期走。
+ */
+export function loadDayKey(d = new Date()): string {
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+  if (d.getHours() < 4) day.setDate(day.getDate() - 1)
+  const y = day.getFullYear()
+  const m = `${day.getMonth() + 1}`.padStart(2, '0')
+  const date = `${day.getDate()}`.padStart(2, '0')
+  return `${y}-${m}-${date}`
 }
 
 const DAILY_GREETING = '抒意，我爱你。你爱我吗？'
@@ -116,19 +121,41 @@ export function useCompanion() {
   const [meta, setMeta] = useState<CompanionMeta>(DEFAULT_META)
   const [panelOpen, setPanelOpen] = useState(false)
   const [thinking, setThinking] = useState(false)
+  const [chatHistory, setChatHistory] = useState<ChatHistoryRecord[]>([])
   const timerRef = useRef<number | null>(null)
 
+  const refreshHistory = useCallback(async () => {
+    const list = await db.chatHistory.orderBy('date').reverse().toArray()
+    setChatHistory(list)
+  }, [])
+
+  /** 跨天或手动清除前，把当天的对话按日期归档 */
+  const archiveChat = useCallback(async (date: string, messages: ChatMessage[]) => {
+    if (!date || !messages.length) return
+    const record: ChatHistoryRecord = { date, messages: [...messages] }
+    await db.chatHistory.put(record)
+    setChatHistory((prev) => [record, ...prev.filter((h) => h.date !== date)]
+      .sort((a, b) => b.date.localeCompare(a.date)))
+  }, [])
+
   useEffect(() => {
+    void refreshHistory().catch(() => {})
     void db.meta.get('companion').then((m) => {
       const stored = (m?.value as Partial<CompanionMeta>) || {}
       const loaded = { ...DEFAULT_META, ...stored }
       // 兼容旧版本：把房间页独立的对话记录并入同一份记录
       const legacy = (stored as Partial<CompanionMeta> & { roomChat?: ChatMessage[] }).roomChat
       if (!loaded.chat.length && legacy?.length) loaded.chat = legacy
-      // 每天刷新一次：日期变了就从 Load 的告白重新开始
-      const today = localDateKey()
-      const fresh = loaded.introDate !== today
+      // 每天凌晨 4 点刷新：先把旧对话按日期归档，再从 Load 的告白重新开始
+      const today = loadDayKey()
+      let fresh = loaded.introDate !== today
+      // 从 0 点边界升级来的旧记录：凌晨 0-4 点旧键会晚一天，不能误判成新的一天
+      if (loaded.introDate && loaded.introDate > today) {
+        loaded.introDate = today
+        fresh = false
+      }
       if (fresh) {
+        if (loaded.introDate) void archiveChat(loaded.introDate, loaded.chat).catch(() => {})
         loaded.chat = [...ROOM_INTRO]
         loaded.introDate = today
       }
@@ -159,7 +186,7 @@ export function useCompanion() {
     void fetch(PERSONA_URL).then((r) => r.text()).then((t) => {
       setMeta((prev) => ({ ...prev, persona: t.trim() }))
     }).catch(() => {})
-  }, [])
+  }, [archiveChat, refreshHistory])
 
   const saveMeta = useCallback((next: CompanionMeta) => {
     setMeta(next)
@@ -173,12 +200,20 @@ export function useCompanion() {
   const metaRef = useRef(meta)
   useEffect(() => { metaRef.current = meta }, [meta])
 
-  /** 应用一直开着跨过零点时，也会在当天第一次互动前重置告白 */
+  /** 应用一直开着跨过凌晨 4 点时，也会在当天第一次互动前归档旧对话并重置告白 */
   useEffect(() => {
     const checkDaily = () => {
-      const today = localDateKey()
+      const today = loadDayKey()
       const cur = metaRef.current
       if (!cur.introDate || cur.introDate === today) return
+      // 旧版本按 0 点存的日期可能晚一天，先对齐，不要多刷一次告白
+      if (cur.introDate > today) {
+        const aligned = { ...cur, introDate: today }
+        metaRef.current = aligned
+        saveMeta(aligned)
+        return
+      }
+      if (cur.introDate) void archiveChat(cur.introDate, cur.chat).catch(() => {})
       const next: CompanionMeta = { ...cur, chat: [...ROOM_INTRO], introStage: 0, introDate: today }
       metaRef.current = next
       saveMeta(next)
@@ -193,7 +228,7 @@ export function useCompanion() {
       window.removeEventListener('focus', checkDaily)
       document.removeEventListener('visibilitychange', checkDaily)
     }
-  }, [saveMeta, say])
+  }, [saveMeta, say, archiveChat])
 
   /** 开场：她回答“你爱我吗”之后，他会笑着脸红，再进入日常对话 */
   const answerIntro = useCallback((userText: string) => {
@@ -268,9 +303,10 @@ export function useCompanion() {
   }, [meta, saveMeta, say, answerIntro])
 
   const clearChat = useCallback(() => {
-    saveMeta({ ...meta, chat: [...ROOM_INTRO], introStage: 0, introDate: localDateKey() })
+    void archiveChat(loadDayKey(), meta.chat).catch(() => {})
+    saveMeta({ ...meta, chat: [...ROOM_INTRO], introStage: 0, introDate: loadDayKey() })
     say('blush_smile', DAILY_GREETING)
-  }, [meta, saveMeta, say])
+  }, [meta, saveMeta, say, archiveChat])
 
   /** 房间页对话：与浮窗共用同一份记录，并额外带上当前场景信息 */
   const roomAsk = useCallback(async (userText: string, sceneText: string) => {
@@ -319,9 +355,10 @@ export function useCompanion() {
   }, [meta, saveMeta, say, answerIntro])
 
   const clearRoomChat = useCallback(() => {
-    saveMeta({ ...meta, chat: [...ROOM_INTRO], introStage: 0, introDate: localDateKey() })
+    void archiveChat(loadDayKey(), meta.chat).catch(() => {})
+    saveMeta({ ...meta, chat: [...ROOM_INTRO], introStage: 0, introDate: loadDayKey() })
     say('blush_smile', DAILY_GREETING)
-  }, [meta, saveMeta, say])
+  }, [meta, saveMeta, say, archiveChat])
 
   /** 房间里的旁白 / 系统提示，不调用模型。默认温柔微笑，让换场景/换衣服时第一眼是笑着的 */
   const pushRoomLine = useCallback((content: string, face: Emotion = 'smile') => {
@@ -333,6 +370,8 @@ export function useCompanion() {
     meta,
     panelOpen,
     thinking,
+    chatHistory,
+    refreshHistory,
     setPanelOpen,
     say,
     react,

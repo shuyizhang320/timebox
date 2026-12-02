@@ -104,8 +104,14 @@ export interface TimerState {
   /** 当前专注任务 */
   label: string
   categoryId: string
-  /** 当前专注阶段开始的时间戳 */
+  /** 当前运行段开始的时间戳；暂停后继续会重置 */
   startedAt: number | null
+  /** 当前阶段累计实际运行毫秒，暂停时间不计入 */
+  elapsedMs?: number
+  /** 本轮自定义专注分钟数，未设置时走全局设置 */
+  focusMinutes?: number
+  /** 本轮自定义休息分钟数，未设置时走全局设置 */
+  breakMinutes?: number
   /** 今日已完成的专注次数 */
   cycleCount: number
   /** cycleCount 对应的日期 yyyy-MM-dd */
@@ -139,6 +145,7 @@ export const DEFAULT_TIMER: TimerState = {
   label: '',
   categoryId: 'work',
   startedAt: null,
+  elapsedMs: 0,
   cycleCount: 0,
   cycleDate: '',
 }

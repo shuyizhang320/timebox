@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Settings } from '../types'
 import type { useTimer } from '../useTimer'
 import { dayRange, formatDateLabel, formatDuration, formatTimer } from '../utils'
@@ -12,14 +12,27 @@ interface Props {
 }
 
 export function TimerView({ timer, settings, records }: Props) {
-  const { state, remaining, start, pause, reset, skip, setLabel, setCategory, switchPhase } = timer
+  const { state, remaining, start, pause, reset, skip, finishEarly, setDurations, setLabel, setCategory, switchPhase } = timer
   const [noteLabel, setNoteLabel] = useState('')
 
-  const total = (state.phase === 'focus' ? settings.focusMinutes : settings.breakMinutes) * 60000
+  const isFocus = state.phase === 'focus'
+  const focusMin = state.focusMinutes ?? settings.focusMinutes
+  const breakMin = state.breakMinutes ?? settings.breakMinutes
+  const [focusInput, setFocusInput] = useState(String(focusMin))
+  const [breakInput, setBreakInput] = useState(String(breakMin))
+  useEffect(() => {
+    setFocusInput(String(focusMin))
+    setBreakInput(String(breakMin))
+  }, [focusMin, breakMin])
+
+  const commitDurations = () => {
+    setDurations(Number(focusInput) || focusMin, Number(breakInput) || breakMin)
+  }
+
+  const total = (isFocus ? focusMin : breakMin) * 60000
   const progress = Math.min(1, Math.max(0, 1 - remaining / total))
   const R = 108
   const C = 2 * Math.PI * R
-  const isFocus = state.phase === 'focus'
   const running = state.status === 'running'
 
   const [dayStart, dayEnd] = dayRange(Date.now())
@@ -41,8 +54,41 @@ export function TimerView({ timer, settings, records }: Props) {
       </div>
 
       <div className="phase-tabs">
-        <button className={isFocus ? 'phase-tab active focus' : 'phase-tab'} onClick={() => switchPhase('focus')}>专注 {settings.focusMinutes} 分钟</button>
-        <button className={!isFocus ? 'phase-tab active break' : 'phase-tab'} onClick={() => switchPhase('break')}>休息 {settings.breakMinutes} 分钟</button>
+        <button className={isFocus ? 'phase-tab active focus' : 'phase-tab'} onClick={() => switchPhase('focus')}>专注 {focusMin} 分钟</button>
+        <button className={!isFocus ? 'phase-tab active break' : 'phase-tab'} onClick={() => switchPhase('break')}>休息 {breakMin} 分钟</button>
+      </div>
+
+      <div className="duration-row">
+        <span className="duration-title">本轮时长</span>
+        <label className="duration-item">
+          专注
+          <input
+            className="input duration-input"
+            type="number"
+            min="1"
+            max="180"
+            value={focusInput}
+            onChange={(e) => setFocusInput(e.target.value)}
+            onBlur={commitDurations}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+          />
+          分钟
+        </label>
+        <label className="duration-item">
+          休息
+          <input
+            className="input duration-input"
+            type="number"
+            min="1"
+            max="60"
+            value={breakInput}
+            onChange={(e) => setBreakInput(e.target.value)}
+            onBlur={commitDurations}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+          />
+          分钟
+        </label>
+        <span className="duration-hint">改完自动保存；进行中改的时长下一轮生效</span>
       </div>
 
       <div className={`dial-wrap ${isFocus ? 'focus' : 'break'}`}>
@@ -90,7 +136,17 @@ export function TimerView({ timer, settings, records }: Props) {
           <button className="btn btn-primary btn-lg" onClick={start}>{state.status === 'paused' ? '继续' : '开始'}</button>
         )}
         <button className="btn btn-ghost" onClick={reset}>重置</button>
-        <button className="btn btn-ghost" onClick={skip}>跳过</button>
+        {state.status === 'idle' ? (
+          <button className="btn btn-ghost" onClick={skip}>跳过</button>
+        ) : (
+          <button
+            className="btn btn-ghost"
+            title="按实际已专注时长记录并切到下一阶段"
+            onClick={() => void finishEarly()}
+          >
+            提前结束{isFocus ? '专注' : '休息'}
+          </button>
+        )}
       </div>
 
       <div className="stats-grid">
@@ -114,8 +170,12 @@ export function TimerView({ timer, settings, records }: Props) {
             {timer.justCompleted.phase === 'focus' ? (
               <>
                 <div className="modal-icon">✓</div>
-                <h2>完成一轮专注！</h2>
-                <p className="modal-sub">这段时间的记录已经生成，给它补个说明吧。</p>
+                <h2>{timer.justCompleted.early ? '专注已提前结束' : '完成一轮专注！'}</h2>
+                <p className="modal-sub">
+                  {timer.justCompleted.early
+                    ? '这段时间已按真实专注时长记好了，给它补个说明吧。'
+                    : '这段时间的记录已经生成，给它补个说明吧。'}
+                </p>
                 <label className="field-label" htmlFor="done-label">做了什么</label>
                 <input
                   id="done-label"
@@ -157,7 +217,7 @@ export function TimerView({ timer, settings, records }: Props) {
             ) : (
               <>
                 <div className="modal-icon rest">☕</div>
-                <h2>休息结束</h2>
+                <h2>{timer.justCompleted.early ? '休息已提前结束' : '休息结束'}</h2>
                 <p className="modal-sub">准备好就开始下一轮专注吧。</p>
                 <div className="modal-actions center">
                   <button className="btn btn-primary" onClick={timer.dismissCompleted}>知道啦</button>

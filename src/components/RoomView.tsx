@@ -9,6 +9,7 @@ import {
   roomSceneText,
 } from '../character'
 import type { Emotion, OutfitId, PlaceId, TodId } from '../character'
+import { loadDayKey } from '../useCompanion'
 import type { useCompanion } from '../useCompanion'
 import { useKeyboardInset } from '../useKeyboardInset'
 
@@ -74,7 +75,7 @@ function nowTod(): TodId {
 
 export function RoomView({ companion, onExit }: Props) {
   useKeyboardInset()
-  const { meta, thinking, roomAsk, pushRoomLine, clearRoomChat, setApiConfig } = companion
+  const { meta, thinking, chatHistory, roomAsk, pushRoomLine, clearRoomChat, setApiConfig } = companion
   const [place, setPlace] = useState<PlaceId>('sofa')
   const [tod, setTod] = useState<TodId>(nowTod)
   const [outfit, setOutfit] = useState<OutfitId>(() => (
@@ -84,12 +85,17 @@ export function RoomView({ companion, onExit }: Props) {
   const [configOpen, setConfigOpen] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [showLog, setShowLog] = useState(false)
+  const [logDate, setLogDate] = useState('today')
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
   const logRef = useRef<HTMLDivElement>(null)
 
   const chat = meta.chat ?? []
+  // 聊天记录：默认看今天，也能按日期翻之前的对话
+  const shownChat = logDate === 'today'
+    ? chat
+    : (chatHistory.find((h) => h.date === logDate)?.messages ?? [])
   // 对话框逐句推进：最新一条回复拆成动作旁白 + 台词，点一下显示下一句
   const latest = [...chat].reverse().find((m) => m.role === 'assistant')
   const baseFace = ((latest?.face as Emotion) || 'blush_smile') as Emotion
@@ -109,7 +115,7 @@ export function RoomView({ companion, onExit }: Props) {
 
   useEffect(() => {
     if (showLog) logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
-  }, [chat.length, thinking, showLog])
+  }, [shownChat.length, logDate, thinking, showLog])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onExit() }
@@ -206,9 +212,21 @@ export function RoomView({ companion, onExit }: Props) {
         <div className="room-log" ref={logRef}>
           <div className="room-log-head">
             <span>聊天记录</span>
+            <select
+              className="room-log-date"
+              value={logDate}
+              onChange={(e) => setLogDate(e.target.value)}
+              title="切换日期查看历史对话"
+            >
+              <option value="today">今天 · {loadDayKey()}</option>
+              {chatHistory.map((h) => (
+                <option key={h.date} value={h.date}>{h.date}</option>
+              ))}
+            </select>
             <button className="room-log-close" onClick={() => setShowLog(false)}>关闭 ✕</button>
           </div>
-          {chat.slice(-10).map((m, i) => (
+          {shownChat.length === 0 && <div className="room-log-empty">这一天还没有对话。</div>}
+          {shownChat.map((m, i) => (
             <div key={i} className={`log-line ${m.role === 'user' ? 'room-log-user' : 'room-log-load'}`}>{m.content}</div>
           ))}
           {thinking && <div className="log-line room-log-load room-typing">……</div>}
@@ -254,10 +272,11 @@ export function RoomView({ companion, onExit }: Props) {
             <p>/时间　切换白天 / 傍晚 / 夜里</p>
             <p>/状态　查看此刻的场景</p>
             <p>/设置　填写大模型 API Key</p>
-            <p>/清除　清空对话（浮窗和房间共用同一份记录）</p>
+            <p>/清除　清空对话（旧记录仍按日期存档，不会丢）</p>
             <p>/帮助　显示这条帮助</p>
             <p>点击对话框可逐句推进 Load 的回复，动作旁白和台词会分开显示。</p>
             <p>顶部「聊天记录」按钮可展开 / 收起历史气泡，默认收起以免挡住人物。</p>
+            <p>Load 每天凌晨 4 点刷新告白；刷新前的对话按日期存档，在「聊天记录」里切换日期查看。</p>
             <button className="room-modal-btn" onClick={() => setShowHelp(false)}>知道了</button>
           </div>
         </div>

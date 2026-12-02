@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { CHAT_AVATAR } from '../character'
+import { loadDayKey } from '../useCompanion'
 import type { useCompanion } from '../useCompanion'
 
 type Companion = ReturnType<typeof useCompanion>
@@ -27,13 +28,17 @@ function loadFloatPos(): FloatPos | null {
 }
 
 export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
-  const { state, meta, panelOpen, thinking, setPanelOpen, chat, setApiConfig, clearChat } = companion
+  const { state, meta, panelOpen, thinking, chatHistory, setPanelOpen, chat, setApiConfig, clearChat } = companion
   const [input, setInput] = useState('')
+  const [logDate, setLogDate] = useState('today')
   const [configOpen, setConfigOpen] = useState(false)
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const shownChat = logDate === 'today'
+    ? meta.chat
+    : (chatHistory.find((h) => h.date === logDate)?.messages ?? [])
   const [floatPos, setFloatPos] = useState<FloatPos | null>(loadFloatPos)
   const floatRef = useRef<HTMLDivElement>(null)
   const posRef = useRef<FloatPos | null>(floatPos)
@@ -66,7 +71,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [meta.chat, thinking])
+  }, [shownChat, logDate, thinking])
 
   const onFloatPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
@@ -188,15 +193,25 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
             </div>
           )}
 
+          <div className="chat-history-bar">
+            <span>记录日期</span>
+            <select value={logDate} onChange={(e) => setLogDate(e.target.value)}>
+              <option value="today">今天 · {loadDayKey()}</option>
+              {chatHistory.map((h) => (
+                <option key={h.date} value={h.date}>{h.date}</option>
+              ))}
+            </select>
+          </div>
+
           <div className="chat-messages">
-            {meta.chat.length === 0 && (
+            {shownChat.length === 0 && (
               <div className="chat-empty">
                 <img src={CHAT_AVATAR} alt="Load" />
-                <p>……你来了。</p>
+                <p>{logDate === 'today' ? '……你来了。' : '这一天还没有对话。'}</p>
                 <p className="chat-empty-sub">想说什么，就打出来吧。这里和「Load 的房间」是同一份对话。</p>
               </div>
             )}
-            {meta.chat.map((m, i) => (
+            {shownChat.map((m, i) => (
               <div key={i} className={m.role === 'user' ? 'msg user' : 'msg load'}>
                 {m.role === 'assistant' && <img className="msg-avatar" src={CHAT_AVATAR} alt="" />}
                 <div className="msg-bubble">{m.content}</div>
@@ -217,11 +232,11 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
-              placeholder="和 Load 说点什么…"
-              disabled={thinking}
+              placeholder={logDate === 'today' ? '和 Load 说点什么…' : '历史记录：切回今天才能继续对话'}
+              disabled={thinking || logDate !== 'today'}
             />
-            <button className="btn btn-primary btn-sm" onClick={send} disabled={thinking || !input.trim()}>发送</button>
-            <button className="btn btn-ghost btn-sm" title="清空对话" onClick={clearChat}>清</button>
+            <button className="btn btn-primary btn-sm" onClick={send} disabled={thinking || logDate !== 'today' || !input.trim()}>发送</button>
+            <button className="btn btn-ghost btn-sm" title="清空对话（旧记录按日期存档）" onClick={clearChat} disabled={logDate !== 'today'}>清</button>
           </div>
         </div>
       )}
