@@ -54,6 +54,16 @@ function splitDialogue(raw: string): DialogueSegment[] {
   return out.length ? out : [{ text: raw || '……', aside: false }]
 }
 
+/** 表情跟着当前显示的这一句走：旁白写耳朵红，立绘就要脸红 */
+function faceForSegment(text: string, fallback: Emotion): Emotion {
+  if (/脸红|耳尖红|耳朵红|耳根红|红透|红起来|脸颊|发烫|害羞|羞得/.test(text)) return 'blush_smile'
+  if (/笑|开心|高兴|欢喜/.test(text)) return 'happy'
+  if (/难过|委屈|不安|害怕|担心/.test(text)) return 'worry'
+  if (/皱眉|生气|不高兴|恼火/.test(text)) return 'angry'
+  if (/轻轻|温柔|小心|慢慢/.test(text)) return 'gentle'
+  return fallback
+}
+
 function nowTod(): TodId {
   const h = new Date().getHours()
   if (h >= 6 && h < 16) return 'day'
@@ -81,7 +91,7 @@ export function RoomView({ companion, onExit }: Props) {
   const chat = meta.chat ?? []
   // 对话框逐句推进：最新一条回复拆成动作旁白 + 台词，点一下显示下一句
   const latest = [...chat].reverse().find((m) => m.role === 'assistant')
-  const face = ((latest?.face as Emotion) || 'blush_smile') as Emotion
+  const baseFace = ((latest?.face as Emotion) || 'blush_smile') as Emotion
   const segments = useMemo(
     () => splitDialogue(thinking ? '……' : (latest?.content ?? '……你来了。')),
     [latest?.content, thinking],
@@ -90,6 +100,7 @@ export function RoomView({ companion, onExit }: Props) {
   useEffect(() => { setDialogueIndex(0) }, [latest?.content])
   const hasMore = dialogueIndex < segments.length - 1
   const segment = segments[Math.min(dialogueIndex, segments.length - 1)]
+  const face = faceForSegment(segment.text, baseFace)
   const advanceDialogue = () => {
     if (thinking || !hasMore) return
     setDialogueIndex((i) => i + 1)

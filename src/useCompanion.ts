@@ -62,7 +62,8 @@ function pick<T>(arr: T[]): T {
 /** 模型没给表情标签时，按台词内容猜一个表情，避免脸一直不变 */
 function inferFace(text: string): Emotion {
   if (/皱眉|生气|不高兴|恼火|冷冷地|不满/.test(text)) return 'angry'
-  if (/脸红|耳尖红|害羞|红起来|脸颊/.test(text)) return 'blush_smile'
+  // 脸红的写法很多，全部归到 blush_smile，避免旁白写着耳朵红、立绘却还是冷脸
+  if (/脸红|耳尖红|耳朵红|耳根红|红透|红起来|脸颊|发烫|害羞|羞得/.test(text)) return 'blush_smile'
   if (/爱你|喜欢你|我爱你|一直陪|在一起|只属于你|想你/.test(text)) return 'blush_smile'
   if (/笑|开心|高兴|欢喜/.test(text)) return 'happy'
   if (/担心|不安|难过|委屈|害怕/.test(text)) return 'worry'
@@ -77,6 +78,8 @@ function stabilizeFace(face: Emotion, history: ChatMessage[], reply: string): Em
   if (recent.length < 2 || !recent.every((m) => m.face === face)) return face
   const inferred = inferFace(reply)
   if (inferred !== face) return inferred
+  // 台词里明确写了脸红/笑，就保留这个表情，不要为了轮换把脸红换掉
+  if (/脸红|耳朵红|耳尖红|红透|发烫|害羞|笑|开心/.test(reply)) return face
   const fallback: Partial<Record<Emotion, Emotion>> = {
     cold: 'gentle', angry: 'gentle', normal: 'smile', smile: 'blush_smile',
     blush_smile: 'gentle', gentle: 'happy', okfine: 'gentle', worry: 'gentle',
