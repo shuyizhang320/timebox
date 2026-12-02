@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   OUTFIT_LABEL,
   PLACE_ORDER,
@@ -20,6 +20,39 @@ interface Props {
 }
 
 const TOD_ORDER: TodId[] = ['day', 'dusk', 'night']
+
+interface DialogueSegment {
+  text: string
+  /** true = 括号里的动作/神态，显示为旁白；false = Load 亲口说的台词 */
+  aside: boolean
+}
+
+/** 把一句台词再按中文标点切开，避免一段里挤好几句 */
+function splitSpeech(text: string): DialogueSegment[] {
+  const parts = text.match(/[^。！？!?；;]+[。！？!?；;]+|[^。！？!?；;]+$/g) ?? [text]
+  return parts.map((p) => ({ text: p.trim(), aside: false })).filter((s) => s.text)
+}
+
+/** 把模型回复拆成逐句显示：动作旁白单独一句，台词按标点断句 */
+function splitDialogue(raw: string): DialogueSegment[] {
+  const out: DialogueSegment[] = []
+  for (const line of raw.split('\n')) {
+    // 去掉模型偶尔输出的分隔线，例如 -----明天早上我做饭
+    const trimmed = line.trim().replace(/^[-—=_·\s]{2,}/, '').trim()
+    if (!trimmed || /^[-—=_·\s]+$/.test(trimmed)) continue
+    // 兼容全角（）和半角()两种括号动作
+    const braces = /（[^）]*）|\([^)]*\)/g
+    let cursor = 0
+    let m: RegExpExecArray | null
+    while ((m = braces.exec(trimmed))) {
+      if (m.index > cursor) out.push(...splitSpeech(trimmed.slice(cursor, m.index)))
+      out.push({ text: m[0], aside: true })
+      cursor = m.index + m[0].length
+    }
+    if (cursor < trimmed.length) out.push(...splitSpeech(trimmed.slice(cursor)))
+  }
+  return out.length ? out : [{ text: raw || '……', aside: false }]
+}
 
 function nowTod(): TodId {
   const h = new Date().getHours()
@@ -46,10 +79,21 @@ export function RoomView({ companion, onExit }: Props) {
   const logRef = useRef<HTMLDivElement>(null)
 
   const chat = meta.chat ?? []
-  // 对话框始终显示最新一条回复；括号里的动作描写也当作旁白显示在这里
+  // 对话框逐句推进：最新一条回复拆成动作旁白 + 台词，点一下显示下一句
   const latest = [...chat].reverse().find((m) => m.role === 'assistant')
-  const isNarration = !(latest?.content.replace(/（[^）]*）/g, '').trim())
   const face = ((latest?.face as Emotion) || 'blush_smile') as Emotion
+  const segments = useMemo(
+    () => splitDialogue(thinking ? '……' : (latest?.content ?? '……你来了。')),
+    [latest?.content, thinking],
+  )
+  const [dialogueIndex, setDialogueIndex] = useState(0)
+  useEffect(() => { setDialogueIndex(0) }, [latest?.content])
+  const hasMore = dialogueIndex < segments.length - 1
+  const segment = segments[Math.min(dialogueIndex, segments.length - 1)]
+  const advanceDialogue = () => {
+    if (thinking || !hasMore) return
+    setDialogueIndex((i) => i + 1)
+  }
 
   useEffect(() => {
     if (showLog) logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
@@ -159,12 +203,21 @@ export function RoomView({ companion, onExit }: Props) {
         </div>
       )}
 
-      <div className="room-dialogue">
-        <div className="dlg-name">{isNarration ? '' : 'Load'}</div>
-        <div className={isNarration ? 'dlg-text dlg-aside' : 'dlg-text'}>
-          {thinking ? '……' : (latest?.content ?? '……你来了。')}
+      <div
+        className="room-dialogue"
+        onClick={advanceDialogue}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); advanceDialogue() }
+        }}
+        title={hasMore ? '点击显示下一句' : '已显示全部'}
+      >
+        <div className="dlg-name">{segment.aside ? '' : 'Load'}</div>
+        <div className={segment.aside ? 'dlg-text dlg-aside' : 'dlg-text'}>
+          {segment.text}
         </div>
-        <div className="dlg-next">▼</div>
+        <div className="dlg-next">{hasMore ? '▼ 点击继续' : ''}</div>
       </div>
 
       <div className="room-inputbar">
@@ -191,6 +244,7 @@ export function RoomView({ companion, onExit }: Props) {
             <p>/设置　填写大模型 API Key</p>
             <p>/清除　清空对话（浮窗和房间共用同一份记录）</p>
             <p>/帮助　显示这条帮助</p>
+            <p>点击对话框可逐句推进 Load 的回复，动作旁白和台词会分开显示。</p>
             <p>顶部「聊天记录」按钮可展开 / 收起历史气泡，默认收起以免挡住人物。</p>
             <button className="room-modal-btn" onClick={() => setShowHelp(false)}>知道了</button>
           </div>
