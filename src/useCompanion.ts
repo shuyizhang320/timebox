@@ -95,7 +95,7 @@ async function callMessages(opts: ApiCallOptions): Promise<string> {
   const url = `${normalizeBaseUrl(opts.baseUrl)}/v1/messages`
   const body = JSON.stringify({
     model: opts.model,
-    max_tokens: opts.maxTokens ?? 1024,
+    max_tokens: opts.maxTokens ?? 1400,
     system: opts.system,
     messages: opts.messages,
   })
