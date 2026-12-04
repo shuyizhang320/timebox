@@ -60,6 +60,120 @@ export function loadDayKey(d = new Date()): string {
 
 const DAILY_GREETING = '抒意，我爱你。你爱我吗？'
 
+/** 接口地址规范到根路径：用户填了 /v1 时去掉，避免拼出 /v1/v1/messages */
+function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '').replace(/\/v1$/i, '')
+}
+
+/** 从错误响应里读出服务端真实原因，而不是笼统地报 HTTP 状态 */
+async function readApiError(res: Response): Promise<string> {
+  try {
+    const data = await res.json() as { error?: { message?: string }; message?: string }
+    const detail = data?.error?.message || data?.message || ''
+    return detail ? `HTTP ${res.status}：${detail}` : `HTTP ${res.status}`
+  } catch {
+    return `HTTP ${res.status}`
+  }
+}
+
+interface ApiCallOptions {
+  apiKey: string
+  baseUrl: string
+  model: string
+  system: string
+  messages: { role: string; content: string }[]
+  maxTokens?: number
+  /** 单次请求最长等待时间，默认 90 秒；超时视为中转站上游卡住 */
+  timeoutMs?: number
+}
+
+/**
+ * 统一调用 Anthropic 兼容消息接口。
+ * 关键点：先试 x-api-key；new-api / one-api 这类中转站常只认 Bearer，遇到 401/403 自动换认证重试。
+ */
+async function callMessages(opts: ApiCallOptions): Promise<string> {
+  const url = `${normalizeBaseUrl(opts.baseUrl)}/v1/messages`
+  const body = JSON.stringify({
+    model: opts.model,
+    max_tokens: opts.maxTokens ?? 1024,
+    system: opts.system,
+    messages: opts.messages,
+  })
+  /**
+   * 同一种认证准备两组请求头：先带 anthropic-version（Anthropic 官方需要），
+   * 再不带（部分中转站的跨域白名单里没有这个头，带上会被浏览器直接拦掉）。
+   */
+  const headerVariants = (useBearer: boolean): Record<string, string>[] => {
+    const auth: Record<string, string> = useBearer
+      ? { Authorization: `Bearer ${opts.apiKey}` }
+      : { 'x-api-key': opts.apiKey }
+    const base: Record<string, string> = { 'content-type': 'application/json' }
+    return [
+      { ...base, 'anthropic-version': '2023-06-01', ...auth },
+      { ...base, ...auth },
+    ]
+  }
+
+  const timeoutMs = opts.timeoutMs ?? 90_000
+
+  /** 带超时的请求：中转站上游卡住时不会无限等待 */
+  const fetchWithTimeout = async (headers: Record<string, string>): Promise<Response> => {
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
+    try {
+      return await fetch(url, { method: 'POST', headers, body, signal: ctrl.signal })
+    } finally {
+      window.clearTimeout(timer)
+    }
+  }
+
+  /** 依次尝试各组请求头，拿到任何 HTTP 响应（含 4xx）就算连通；全部失败才报网络错误 */
+  const fetchReachable = async (useBearer: boolean): Promise<Response> => {
+    let lastErr: unknown = null
+    for (const headers of headerVariants(useBearer)) {
+      const started = Date.now()
+      try {
+        return await fetchWithTimeout(headers)
+      } catch (e) {
+        // 请求已发出但服务器一直不回：这是中转站上游卡住，换请求头也没用
+        if (e instanceof DOMException && e.name === 'AbortError') {
+          throw new Error(`服务器 ${Math.round(timeoutMs / 1000)} 秒内没有响应（请求已发出，是中转站转发上游时卡住了）`)
+        }
+        lastErr = e
+        // 跨域被拦是瞬间失败的；如果是等了很久才断（真超时 / 断网），换请求头也没用
+        if (Date.now() - started > 10_000) break
+      }
+    }
+    // Failed to fetch 的底层原因藏在 cause 里（证书错误 / 连接被拒 / 被拦截），一并显示出来
+    const cause = (lastErr as { cause?: unknown } | null)?.cause
+    const causeText = cause
+      ? `（底层：${cause instanceof Error ? cause.message : String(cause)}）`
+      : ''
+    throw new Error(`网络请求失败：${lastErr instanceof Error ? lastErr.message : String(lastErr)}${causeText}`)
+  }
+
+  let res = await fetchReachable(false)
+  if (res.status === 401 || res.status === 403) {
+    // new-api / one-api 这类中转站常只认 Bearer：换一种认证再试，仍失败就沿用第一次的响应
+    try {
+      const retry = await fetchReachable(true)
+      if (retry.ok || retry.status !== res.status) res = retry
+    } catch {
+      // 重试没连通，下面按第一次的响应统一报错
+    }
+  }
+  if (!res.ok) throw new Error(await readApiError(res))
+  let data: { content?: { type: string; text?: string }[] }
+  try {
+    data = await res.json()
+  } catch {
+    throw new Error('接口返回的不是 JSON（可能被网关拦截）')
+  }
+  const raw = (data.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n').trim()
+  if (!raw) throw new Error('接口返回了空内容')
+  return raw
+}
+
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
 }
@@ -262,6 +376,30 @@ export function useCompanion() {
     saveMeta({ ...meta, apiKey, baseUrl, model })
   }, [meta, saveMeta])
 
+  /** 用最小请求验证当前配置，返回可读结果，供设置面板“测试连接”按钮使用 */
+  const testConnection = useCallback(async (
+    apiKey: string, baseUrl: string, model: string,
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!apiKey.trim()) return { ok: false, message: '还没填 API Key' }
+    if (!baseUrl.trim()) return { ok: false, message: '还没填接口地址' }
+    if (!model.trim()) return { ok: false, message: '还没填模型名' }
+    try {
+      const raw = await callMessages({
+        apiKey: apiKey.trim(),
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        system: '你是 Load。',
+        messages: [{ role: 'user', content: '只回复两个字：成功' }],
+        maxTokens: 32,
+        timeoutMs: 30_000,
+      })
+      return { ok: true, message: `连接成功，模型回复：${raw.slice(0, 40)}` }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      return { ok: false, message: detail }
+    }
+  }, [])
+
   /** 调用大模型对话，走 Anthropic 兼容接口 */
   const chat = useCallback(async (userText: string) => {
     if (meta.introStage === 0) { answerIntro(userText); return }
@@ -280,23 +418,13 @@ export function useCompanion() {
         meta.persona || '你就是《EmptyBox》里的 Load。',
         CHAT_FORMAT_RULES,
       ].join('\n\n')
-      const res = await fetch(`${meta.baseUrl.replace(/\/$/, '')}/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': meta.apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model: meta.model,
-          max_tokens: 1024,
-          system,
-          messages: history.map((m) => ({ role: m.role, content: m.content })),
-        }),
+      const raw = await callMessages({
+        apiKey: meta.apiKey,
+        baseUrl: meta.baseUrl,
+        model: meta.model,
+        system,
+        messages: history.map((m) => ({ role: m.role, content: m.content })),
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = await res.json() as { content?: { type: string; text?: string }[] }
-      const raw = (data.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n').trim()
 
       const { face, reply } = parseReply(raw)
       const finalFace = stabilizeFace(face, history, reply)
@@ -305,9 +433,10 @@ export function useCompanion() {
       saveMeta(next)
       say(finalFace, lastSpokenLine(reply))
       setThinking(false)
-    } catch {
+    } catch (err) {
       setThinking(false)
-      say('worry', '……信号不太好。再说一次？')
+      const detail = err instanceof Error ? err.message : String(err)
+      say('worry', `……连接失败：${detail}`)
     }
   }, [meta, saveMeta, say, answerIntro])
 
@@ -334,30 +463,21 @@ export function useCompanion() {
         CHAT_FORMAT_RULES,
         sceneText,
       ].join('\n\n')
-      const res = await fetch(`${meta.baseUrl.replace(/\/$/, '')}/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': meta.apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model: meta.model,
-          max_tokens: 1024,
-          system,
-          messages: history.map((m) => ({ role: m.role, content: m.content })),
-        }),
+      const raw = await callMessages({
+        apiKey: meta.apiKey,
+        baseUrl: meta.baseUrl,
+        model: meta.model,
+        system,
+        messages: history.map((m) => ({ role: m.role, content: m.content })),
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = await res.json() as { content?: { type: string; text?: string }[] }
-      const raw = (data.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n').trim()
       const { face, reply } = parseReply(raw)
       const finalFace = stabilizeFace(face, history, reply)
       saveMeta({ ...meta, chat: [...history, { role: 'assistant', content: reply, face: finalFace }] })
       say(finalFace, lastSpokenLine(reply))
-    } catch {
-      saveMeta({ ...meta, chat: [...history, { role: 'assistant', content: '……信号不太好。再说一次？', face: 'worry' }] })
-      say('worry', '……信号不太好。再说一次？')
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      saveMeta({ ...meta, chat: [...history, { role: 'assistant', content: `……连接失败：${detail}`, face: 'worry' }] })
+      say('worry', `……连接失败：${detail}`)
     } finally {
       setThinking(false)
     }
@@ -390,6 +510,7 @@ export function useCompanion() {
     clearRoomChat,
     pushRoomLine,
     setApiConfig,
+    testConnection,
     clearChat,
   }
 }

@@ -28,10 +28,12 @@ function loadFloatPos(): FloatPos | null {
 }
 
 export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
-  const { state, meta, panelOpen, thinking, chatHistory, setPanelOpen, chat, setApiConfig, clearChat } = companion
+  const { state, meta, panelOpen, thinking, chatHistory, setPanelOpen, chat, setApiConfig, testConnection, clearChat } = companion
   const [input, setInput] = useState('')
   const [logDate, setLogDate] = useState('today')
   const [configOpen, setConfigOpen] = useState(false)
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [testing, setTesting] = useState(false)
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
@@ -191,8 +193,18 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
                   <input className="input" value={model} onChange={(e) => setModel(e.target.value)} />
                 </div>
               </div>
-              <p className="config-hint">默认 DeepSeek 的 Anthropic 兼容接口。人设取自游戏里的 load_ai_prompt.txt。</p>
-              <button className="btn btn-primary btn-sm" onClick={() => { setApiConfig(key, baseUrl, model); setConfigOpen(false) }}>保存设置</button>
+              <p className="config-hint">接口地址填到根地址即可，程序自动拼 /v1/messages，不要自己带 /v1。</p>
+              {testResult && (
+                <p className={`config-test ${testResult.ok ? 'ok' : 'fail'}`}>{testResult.message}</p>
+              )}
+              <div className="config-actions">
+                <button className="btn btn-ghost btn-sm" disabled={testing} onClick={async () => {
+                  setTesting(true); setTestResult(null)
+                  setTestResult(await testConnection(key, baseUrl, model))
+                  setTesting(false)
+                }}>{testing ? '测试中…' : '测试连接'}</button>
+                <button className="btn btn-primary btn-sm" onClick={() => { setApiConfig(key, baseUrl, model); setConfigOpen(false) }}>保存设置</button>
+              </div>
             </div>
           )}
 

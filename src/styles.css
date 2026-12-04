@@ -231,6 +231,10 @@ p { margin: 0; }
 .chat-config { padding: 12px 14px; border-bottom: 1px solid var(--border); background: #faf9ff; }
 .chat-config .field-label { margin-top: 8px; }
 .config-hint { font-size: 11px; color: var(--muted); line-height: 1.6; margin: 10px 0; }
+.config-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.config-test { font-size: 11px; line-height: 1.6; margin: 8px 0; padding: 8px 10px; border-radius: 8px; word-break: break-all; }
+.config-test.ok { color: #1a7f4b; background: #e8f7ee; }
+.config-test.fail { color: #a33; background: #fdeeee; }
 .chat-history-bar {
   display: flex; align-items: center; gap: 8px; padding: 8px 14px;
   border-bottom: 1px solid var(--border); background: #faf9ff;
@@ -392,6 +396,8 @@ p { margin: 0; }
 .room-modal input { width: 100%; border: 1px solid #3d3163; background: #0e0b1a; color: #fff; border-radius: 9px; padding: 9px 11px; font-size: 13px; outline: none; }
 .room-modal input:focus { border-color: #a78bfa; }
 .room-modal-hint { font-size: 11px !important; color: #8e84a8 !important; }
+.room-modal .config-test.fail { color: #ffb4b4; background: rgba(180,40,40,.18); }
+.room-modal .config-test.ok { color: #9fe6bd; background: rgba(40,140,90,.18); }
 .room-modal-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .room-modal-btn { border: 1px solid #3d3163; background: #211a38; color: #e5dfff; border-radius: 9px; padding: 8px 18px; font-size: 13px; cursor: pointer; }
 .room-modal-btn.primary { background: #5b43a6; border-color: #7963c4; }

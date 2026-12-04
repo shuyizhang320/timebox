@@ -75,7 +75,7 @@ function nowTod(): TodId {
 
 export function RoomView({ companion, onExit }: Props) {
   useKeyboardInset()
-  const { meta, thinking, chatHistory, roomAsk, pushRoomLine, clearRoomChat, setApiConfig } = companion
+  const { meta, thinking, chatHistory, roomAsk, pushRoomLine, clearRoomChat, setApiConfig, testConnection } = companion
   const [place, setPlace] = useState<PlaceId>('sofa')
   const [tod, setTod] = useState<TodId>(nowTod)
   const [outfit, setOutfit] = useState<OutfitId>(() => (
@@ -89,6 +89,8 @@ export function RoomView({ companion, onExit }: Props) {
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [testing, setTesting] = useState(false)
   const logRef = useRef<HTMLDivElement>(null)
 
   const chat = meta.chat ?? []
@@ -292,9 +294,17 @@ export function RoomView({ companion, onExit }: Props) {
             <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
             <label>模型</label>
             <input value={model} onChange={(e) => setModel(e.target.value)} />
-            <p className="room-modal-hint">默认 DeepSeek 的 Anthropic 兼容接口。人设取自游戏里的设定文档。</p>
+            <p className="room-modal-hint">接口地址填到根地址即可，程序自动拼 /v1/messages，不要自己带 /v1。</p>
+            {testResult && (
+              <p className={`config-test ${testResult.ok ? 'ok' : 'fail'}`}>{testResult.message}</p>
+            )}
             <div className="room-modal-row">
               <button className="room-modal-btn" onClick={() => setConfigOpen(false)}>取消</button>
+              <button className="room-modal-btn" disabled={testing} onClick={async () => {
+                setTesting(true); setTestResult(null)
+                setTestResult(await testConnection(key, baseUrl, model))
+                setTesting(false)
+              }}>{testing ? '测试中…' : '测试连接'}</button>
               <button className="room-modal-btn primary" onClick={() => { setApiConfig(key, baseUrl, model); setConfigOpen(false) }}>保存</button>
             </div>
           </div>
