@@ -189,16 +189,26 @@ function lastSpokenLine(text: string): string {
 
 /** 模型没给表情标签时，按台词内容猜一个表情，避免脸一直不变 */
 function inferFace(text: string): Emotion {
+  // 语义与房间立绘一致，见 RoomView.tsx 的 faceForSegment 注释
+  // 最高程度害羞：她说爱你、叫很亲昵的称呼之后
+  if (/太犯规|别这样叫|不要这样叫|你这样叫我|不敢看你|不能看你|红透|烧起来|心跳|耳根都红|耳朵烫/.test(text)) return 'fluster'
+  // 怕失去 / 没有安全感
+  if (/怕你(走|离开|不要|丢下|找别人|去找别人)|不要(走|离开|丢下我)|别(走|离开)|会不会(离开|走)|没有安全感|找别人|去找别人|失去你|离开你|还能见到你|见到你吗|难过|委屈/.test(text)) return 'sad'
+  // 不好意思的请求 / 让她为难
+  if (/能不能|可以吗|好不好|拜托|答应我|撒娇|赖着你|让你为难|让你困扰|是不是不该/.test(text)) return 'cute'
+  // 愣住的害羞
+  if (/愣住|怔住|呆住|说不出话|不知往哪看/.test(text)) return 'shy'
   // 只有明确生气才用 angry；单纯的皱眉是担心，不是发火
   if (/生气|恼火|冷冷地|不满|发火/.test(text)) return 'angry'
-  // 脸红的写法很多，全部归到 blush_smile，避免旁白写着耳朵红、立绘却还是冷脸
-  if (/脸红|耳尖红|耳朵红|耳根红|红透|红起来|脸颊|发烫|害羞|羞得/.test(text)) return 'blush_smile'
-  // 担心、皱眉、怕被丢下：用稍微皱眉的表情
-  if (/皱眉|眉头|担心|不安|难过|委屈|害怕|怕你不要|怕你离开|不要走|会不会离开|不要丢下|还能见到|见到你吗|你会后悔|你后悔吗/.test(text)) return 'worry'
+  // 有点害羞但满足开心
+  if (/脸红|耳尖红|耳朵红|耳根红|红起来|发烫|害羞|羞得/.test(text)) return 'blush_smile'
   if (/爱你|喜欢你|我爱你|一直陪|在一起|只属于你|想你/.test(text)) return 'blush_smile'
   if (/笑|开心|高兴|欢喜/.test(text)) return 'happy'
   if (/无奈|算了|由你|随便/.test(text)) return 'okfine'
-  if (/温柔|慢慢|轻轻|小心|照顾/.test(text)) return 'gentle'
+  // gentle 只用于目光没落在她身上；「温柔/轻轻/慢慢」不代表没看她
+  const looksAtHer = /看着你|看着她|注视你|望向你|看着你的/.test(text)
+  if (!looksAtHer && /垂(下)?眼|低(下)?头|视线(移开|落下)|移开视线|别开(脸|头)|看向别处|闭上眼|没(有)?看(你|她)/.test(text)) return 'gentle'
+  if (/皱眉|眉头|担心|心疼/.test(text)) return 'worry'
   // 跟他说话时总是带笑：没有明确情绪就默认微笑，不要退回冷脸
   return 'smile'
 }
@@ -212,12 +222,10 @@ function stabilizeFace(face: Emotion, history: ChatMessage[], reply: string): Em
   const inferred = inferFace(reply)
   if (inferred !== face) return inferred
   // 台词里明确写了脸红/笑，就保留这个表情，不要为了轮换把脸红换掉
-  if (/脸红|耳朵红|耳尖红|红透|发烫|害羞|笑|开心/.test(reply)) return face
-  const fallback: Partial<Record<Emotion, Emotion>> = {
-    cold: 'gentle', angry: 'gentle', normal: 'smile', smile: 'blush_smile',
-    blush_smile: 'gentle', gentle: 'happy', okfine: 'gentle', worry: 'gentle',
-  }
-  return fallback[face] ?? 'gentle'
+  if (/脸红|耳朵红|耳尖红|红透|发烫|害羞|太犯规|笑|开心/.test(reply)) return face
+  // gentle 现在的语义是「目光没落在她身上」，不能当防重复的兜底。
+  // 连续同一种情绪时统一轮换回 smile（看着她微笑），避免突然变成不看她的脸。
+  return 'smile'
 }
 
 /** 从模型回复里解析表情标签和台词 */
