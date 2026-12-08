@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { CHAT_AVATAR } from '../character'
-import { loadDayKey } from '../useCompanion'
+import { CHAT_AVATAR, isDaytime } from '../character'
+import { IDLE_FOLLOWUP_MS, loadDayKey } from '../useCompanion'
 import type { useCompanion } from '../useCompanion'
+import { MemoryModal } from './MemoryModal'
 
 type Companion = ReturnType<typeof useCompanion>
 
@@ -28,16 +29,19 @@ function loadFloatPos(): FloatPos | null {
 }
 
 export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
-  const { state, meta, panelOpen, thinking, chatHistory, setPanelOpen, chat, setApiConfig, testConnection, clearChat } = companion
+  const { state, meta, panelOpen, thinking, chatHistory, memories, remember, forgetMemory, setPanelOpen, chat, proactive, setApiConfig, testConnection, clearChat } = companion
   const [input, setInput] = useState('')
   const [logDate, setLogDate] = useState('today')
   const [configOpen, setConfigOpen] = useState(false)
+  const [memoryOpen, setMemoryOpen] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [testing, setTesting] = useState(false)
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
   const messagesRef = useRef<HTMLDivElement>(null)
+  const lastActivityRef = useRef(Date.now())
+  const markActivity = () => { lastActivityRef.current = Date.now() }
   const shownChat = logDate === 'today'
     ? meta.chat
     : (chatHistory.find((h) => h.date === logDate)?.messages ?? [])
@@ -77,6 +81,20 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
     const el = messagesRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [panelOpen, shownChat, logDate, thinking])
+
+  /** 浮窗聊天里她沉默几分钟，白天由 Load 主动找话 */
+  useEffect(() => {
+    if (!panelOpen || logDate !== 'today') return
+    lastActivityRef.current = Date.now()
+    if (thinking) return
+    const id = window.setInterval(() => {
+      if (!isDaytime()) return
+      if (Date.now() - lastActivityRef.current < IDLE_FOLLOWUP_MS) return
+      lastActivityRef.current = Date.now()
+      void proactive('idle')
+    }, 30_000)
+    return () => window.clearInterval(id)
+  }, [panelOpen, logDate, thinking, proactive])
 
   const onFloatPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
@@ -125,6 +143,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
   }
 
   const send = () => {
+    markActivity()
     const text = input.trim()
     if (!text || thinking) return
     setInput('')
@@ -173,6 +192,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
               </div>
             </div>
             <div className="chat-header-actions">
+              <button className="chat-icon-btn" title="他记住的事" onClick={() => setMemoryOpen(true)}>✦</button>
               <button className="chat-icon-btn" title="进入 Load 的房间" onClick={onEnterRoom}>◆</button>
               <button className="chat-icon-btn" title="API 设置" onClick={() => setConfigOpen((v) => !v)}>⚙</button>
               <button className="chat-icon-btn" title="收起" onClick={() => setPanelOpen(false)}>×</button>
@@ -244,7 +264,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
             <input
               className="input"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => { setInput(e.target.value); markActivity() }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
               placeholder={logDate === 'today' ? '和 Load 说点什么…' : '历史记录：切回今天才能继续对话'}
               disabled={thinking || logDate !== 'today'}
@@ -253,6 +273,15 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
             <button className="btn btn-ghost btn-sm" title="清空对话（旧记录按日期存档）" onClick={clearChat} disabled={logDate !== 'today'}>清</button>
           </div>
         </div>
+      )}
+
+      {memoryOpen && (
+        <MemoryModal
+          memories={memories}
+          onClose={() => setMemoryOpen(false)}
+          onDelete={(id) => { void forgetMemory(id) }}
+          onAdd={(text) => { void remember([text]) }}
+        />
       )}
     </>
   )

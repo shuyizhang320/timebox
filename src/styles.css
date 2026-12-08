@@ -403,6 +403,31 @@ p { margin: 0; }
 .room-modal-btn.primary { background: #5b43a6; border-color: #7963c4; }
 .dlg-aside { color: #cfc6e8; font-style: italic; }
 
+/* ── Load 的长期记忆 ─────────────────────────────── */
+.memory-modal {
+  width: min(440px, 90vw); background: #fff; border: 1px solid var(--border);
+  border-radius: 16px; padding: 20px; box-shadow: 0 18px 50px rgba(20,16,40,.24);
+}
+.memory-modal.dark { background: #171326; border-color: #3d3163; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+.memory-modal h3 { margin: 0 0 8px; font-size: 17px; color: var(--primary); }
+.memory-modal.dark h3 { color: #c9b8ff; }
+.memory-modal p { font-size: 12px; line-height: 1.7; color: var(--muted); margin: 0 0 10px; }
+.memory-modal.dark p { color: #d7d1e6; }
+.memory-list { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; margin: 12px 0; }
+.memory-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; border-radius: 10px; background: #f6f5fb; font-size: 13px; line-height: 1.5; }
+.memory-modal.dark .memory-item { background: rgba(8,6,14,.42); color: #e5dfff; }
+.memory-body { flex: 1; min-width: 0; }
+.memory-body small { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
+.memory-modal.dark .memory-body small { color: #9e94bb; }
+.memory-del { border: 0; background: transparent; color: #b05252; font-size: 12px; cursor: pointer; padding: 2px 4px; white-space: nowrap; }
+.memory-modal.dark .memory-del { color: #ffb4b4; }
+.memory-empty { font-size: 12px; color: var(--muted); padding: 10px 0; }
+.memory-modal.dark .memory-empty { color: #9e94bb; }
+.memory-add-row { display: flex; gap: 8px; }
+.memory-add-row input { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; font-size: 13px; outline: none; }
+.memory-modal.dark .memory-add-row input { background: #0e0b1a; border-color: #3d3163; color: #fff; }
+.memory-add-row input:focus { border-color: var(--primary); }
+
 @media (max-width: 600px) {
   .room-topbar {
     height: auto; min-height: 100px; align-items: flex-start; flex-wrap: wrap;

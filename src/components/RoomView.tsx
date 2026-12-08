@@ -9,9 +9,10 @@ import {
   roomSceneText,
 } from '../character'
 import type { Emotion, OutfitId, PlaceId, TodId } from '../character'
-import { loadDayKey } from '../useCompanion'
+import { IDLE_FOLLOWUP_MS, loadDayKey } from '../useCompanion'
 import type { useCompanion } from '../useCompanion'
 import { useKeyboardInset } from '../useKeyboardInset'
+import { MemoryModal } from './MemoryModal'
 
 type Companion = ReturnType<typeof useCompanion>
 
@@ -65,6 +66,16 @@ function splitDialogue(raw: string): DialogueSegment[] {
   return out.length ? out : [{ text: raw || '……', aside: false }]
 }
 
+/** 目光是否落在她身上：gentle 的前提是「没看她」，这些写法一律不算 gentle */
+function looksAtHer(text: string): boolean {
+  return /看着你|看着她|看你|望你|望着你|看着你的|注视你|注视着你|盯着你|凝视你|看向你|望向你|转向你|转过脸看|转过头看|抬眼看你|抬起眼看你|眼神落在你|目光落在你|目光停在你|对上你的视线|迎上你的目光/.test(text)
+}
+
+/** 明确避开视线：只有这类动作才可能是 gentle */
+function looksAway(text: string): boolean {
+  return /垂(下)?眼|低(下)?头|视线(移开|落下|低)|移开视线|别开(脸|头)|看向别处|望向别处|看着窗外|望着窗外|闭上眼|没(有)?看(你|她)|转过身|背对你|背过脸/.test(text)
+}
+
 /**
  * 判断单句有没有明确情绪。有就返回表情，没有就返回 null（沿用上一句的表情）。
  * 这样表情是「流动的」：话语情绪变了才换脸，中性句保持不动，不会整段一个表情，
@@ -79,11 +90,13 @@ function faceForSegment(text: string): Emotion | null {
   if (/怕你(走|离开|不要|丢下|找别人|去找别人)|不要(走|离开|丢下我)|别(走|离开)|你不会(离开|走)|你会(离开|走)(吗|吧)|会不会(离开|走)|没有安全感|找别人|去找别人|失去你|离开你|还能见到|见到你吗|难过|委屈/.test(text)) return 'sad'
   // 不好意思的请求 / 近似撒娇 / 说出来怕让她为难
   if (/能不能|可以吗|好不好|拜托|答应我|撒娇|赖着你|让你为难|让你困扰|是不是不该|我这样说|我接下来|想请你|求你/.test(text)) return 'cute'
+  // 亲密行为（亲吻、拥抱、贴近…）：害羞但满足开心。必须排在 gentle 和 shy 前面，
+  // 否则「他低下头吻了你」会先被「低头」判成 gentle，或被「轻声」判成 shy。
+  if (/吻|亲吻|亲亲|亲一下|亲你的|亲在|抱着|拥抱|搂住|搂着|搂进|抱进|抱在|怀里|贴在你|贴近你|贴过来|贴着你|依偎|蹭|额头|嘴唇|唇上|亲密|亲昵|靠近你|凑近你|挨着你/.test(text)) return 'blush_smile'
   // 害羞：愣住，或害羞地说小情话 / 小声的请求
   if (/愣住|怔住|呆住|愣了|呆了|说不出话|一时说不出|不知道说什么|不知往哪看|不知道看哪里|小声|轻声|悄悄|小情话|有点不好意思|有点害羞|羞涩|软着声音|小声地|像撒娇一样|想求你|想要你答应/.test(text)) return 'shy'
-  // 目光没落在她身上：明确避开视线才用，看着她时不用
-  const looksAtHer = /看着你|看着她|注视你|望向你|看着你的|看向你/.test(text)
-  if (!looksAtHer && /垂(下)?眼|低(下)?头|视线(移开|落下|低)|移开视线|别开(脸|头)|看向别处|望向别处|看着窗外|望着窗外|闭上眼|没(有)?看(你|她)/.test(text)) return 'gentle'
+  // 目光没落在她身上：必须明确避开视线，而且没有「看着你」这类注视动作才用
+  if (!looksAtHer(text) && looksAway(text)) return 'gentle'
   // 直白表白（他说我爱你 / 我有多爱你 / 真心实意的情话）、害羞但满足开心
   if (/爱你|爱她|喜欢你|想你|只属于你|属于你|在一起|真心|真心的|发自内心|我有多|多么爱|那么爱|这一生|一辈子|脸红|耳尖红|耳朵红|耳根红|红起来|发烫|害羞|羞得/.test(text)) return 'blush_smile'
   if (/生气|恼火|发火|不满/.test(text)) return 'angry'
@@ -97,6 +110,14 @@ function faceForSegment(text: string): Emotion | null {
   return null
 }
 
+/** 用当前句更新流动表情：目光回到她身上时，把「没看她」的 gentle 恢复成微笑 */
+function carryFace(carry: Emotion, text: string): Emotion {
+  const f = faceForSegment(text)
+  if (f) return f
+  if (carry === 'gentle' && looksAtHer(text)) return 'smile'
+  return carry
+}
+
 /** 从头重放对话，得到进入最新一轮时的表情；表情跟着话语流动，中性句不改变它 */
 function faceFlowIntoLatest(chat: { role: 'user' | 'assistant'; content: string }[]): Emotion {
   let carry: Emotion = 'smile'
@@ -104,8 +125,7 @@ function faceFlowIntoLatest(chat: { role: 'user' | 'assistant'; content: string 
   // 除最新一条外全部重放，carry 即为上一轮结束时的表情
   for (const msg of assistants.slice(0, -1)) {
     for (const seg of splitDialogue(msg.content)) {
-      const f = faceForSegment(seg.text)
-      if (f) carry = f
+      carry = carryFace(carry, seg.text)
     }
   }
   return carry
@@ -120,7 +140,7 @@ function nowTod(): TodId {
 
 export function RoomView({ companion, onExit }: Props) {
   useKeyboardInset()
-  const { meta, thinking, chatHistory, roomAsk, pushRoomLine, clearRoomChat, setApiConfig, testConnection } = companion
+  const { meta, thinking, chatHistory, memories, remember, forgetMemory, roomAsk, proactive, pushRoomLine, clearRoomChat, setApiConfig, testConnection } = companion
   const [place, setPlace] = useState<PlaceId>('sofa')
   const [tod, setTod] = useState<TodId>(nowTod)
   const [outfit, setOutfit] = useState<OutfitId>(() => (
@@ -130,6 +150,7 @@ export function RoomView({ companion, onExit }: Props) {
   const [configOpen, setConfigOpen] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [showLog, setShowLog] = useState(false)
+  const [memoryOpen, setMemoryOpen] = useState(false)
   const [logDate, setLogDate] = useState('today')
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
@@ -137,6 +158,9 @@ export function RoomView({ companion, onExit }: Props) {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [testing, setTesting] = useState(false)
   const logRef = useRef<HTMLDivElement>(null)
+  const lastActivityRef = useRef(Date.now())
+  const lastProactiveRef = useRef(0)
+  const markActivity = () => { lastActivityRef.current = Date.now() }
 
   const chat = meta.chat ?? []
   // 聊天记录：默认看今天，也能按日期翻之前的对话
@@ -154,8 +178,7 @@ export function RoomView({ companion, onExit }: Props) {
   const faces = useMemo(() => {
     let carry = faceFlowIntoLatest(chat)
     return segments.map((seg) => {
-      const f = faceForSegment(seg.text)
-      if (f) carry = f
+      carry = carryFace(carry, seg.text)
       return carry
     })
   }, [chat, segments])
@@ -167,6 +190,7 @@ export function RoomView({ companion, onExit }: Props) {
   const face = faces[idx] ?? 'smile'
   const advanceDialogue = () => {
     if (thinking || !hasMore) return
+    markActivity()
     setDialogueIndex((i) => i + 1)
   }
 
@@ -180,7 +204,21 @@ export function RoomView({ companion, onExit }: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onExit])
 
+  /** 白天聊天时她沉默几分钟，Load 主动找话；只在真·白天触发，且有冷却避免连环追问 */
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (thinking || nowTod() !== 'day') return
+      if (Date.now() - lastActivityRef.current < IDLE_FOLLOWUP_MS) return
+      if (Date.now() - lastProactiveRef.current < IDLE_FOLLOWUP_MS * 2) return
+      lastActivityRef.current = Date.now()
+      lastProactiveRef.current = Date.now()
+      void proactive('idle', roomSceneText(place, tod, outfit))
+    }, 30_000)
+    return () => window.clearInterval(id)
+  }, [thinking, place, tod, outfit, proactive])
+
   const send = () => {
+    markActivity()
     const text = input.trim()
     if (!text || thinking) return
     setInput('')
@@ -203,6 +241,10 @@ export function RoomView({ companion, onExit }: Props) {
     }
     if (/^\/(状态|status)$/i.test(text)) {
       pushRoomLine(`（${ROOM_PLACES[place].label}；${TOD_LABEL[tod]}；${OUTFIT_LABEL[outfit]}。）`)
+      return
+    }
+    if (/^\/(记忆|memory)$/i.test(text)) {
+      setMemoryOpen(true)
       return
     }
     if (/^\/(清除|clear)$/i.test(text)) {
@@ -237,17 +279,20 @@ export function RoomView({ companion, onExit }: Props) {
           >
             聊天记录
           </button>
+          <button className="room-select" title="查看他记住的事" onClick={() => setMemoryOpen(true)}>
+            记忆{memories.length ? ` ${memories.length}` : ''}
+          </button>
           <select
             className="room-select"
             value={place}
-            onChange={(e) => { setPlace(e.target.value as PlaceId); pushRoomLine(`（你们换到了${ROOM_PLACES[e.target.value as PlaceId].label}。）`) }}
+            onChange={(e) => { markActivity(); setPlace(e.target.value as PlaceId); pushRoomLine(`（你们换到了${ROOM_PLACES[e.target.value as PlaceId].label}。）`) }}
           >
             {PLACE_ORDER.map((p) => <option key={p} value={p}>{ROOM_PLACES[p].label}</option>)}
           </select>
           <select
             className="room-select"
             value={tod}
-            onChange={(e) => { setTod(e.target.value as TodId); pushRoomLine(`（${TOD_LABEL[e.target.value as TodId]}。）`) }}
+            onChange={(e) => { markActivity(); setTod(e.target.value as TodId); pushRoomLine(`（${TOD_LABEL[e.target.value as TodId]}。）`) }}
           >
             {TOD_ORDER.map((t) => <option key={t} value={t}>{TOD_LABEL[t]}</option>)}
           </select>
@@ -255,6 +300,7 @@ export function RoomView({ companion, onExit }: Props) {
             className="room-select"
             title="换衣服"
             onClick={() => {
+              markActivity()
               const next: OutfitId = outfit === 'home' ? 'uniform' : 'home'
               setOutfit(next)
               pushRoomLine(`（他换了身${OUTFIT_LABEL[next]}。）`)
@@ -312,7 +358,7 @@ export function RoomView({ companion, onExit }: Props) {
         <input
           className="room-input"
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => { setInput(e.target.value); markActivity() }}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
           placeholder="输入想说的话…　/帮助 查看指令"
           disabled={thinking}
@@ -335,9 +381,21 @@ export function RoomView({ companion, onExit }: Props) {
             <p>点击对话框可逐句推进 Load 的回复，动作旁白和台词会分开显示。</p>
             <p>顶部「聊天记录」按钮可展开 / 收起历史气泡，默认收起以免挡住人物。</p>
             <p>Load 每天凌晨 4 点刷新告白；刷新前的对话按日期存档，在「聊天记录」里切换日期查看。</p>
+            <p>他知道现实里的日期、星期和时刻，可以直接问他“现在几点”。</p>
+            <p>白天你很久没来，或聊天时沉默几分钟，他会主动开口找你；夜里不会打扰。</p>
             <button className="room-modal-btn" onClick={() => setShowHelp(false)}>知道了</button>
           </div>
         </div>
+      )}
+
+      {memoryOpen && (
+        <MemoryModal
+          memories={memories}
+          dark
+          onClose={() => setMemoryOpen(false)}
+          onDelete={(id) => { void forgetMemory(id) }}
+          onAdd={(text) => { void remember([text]) }}
+        />
       )}
 
       {configOpen && (

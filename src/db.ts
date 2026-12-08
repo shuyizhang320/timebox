@@ -15,6 +15,15 @@ export interface ChatHistoryRecord {
   messages: ChatMessage[]
 }
 
+/** Load 长期记住的、关于她的事；跨天、跨对话一直带在提示词里 */
+export interface MemoryRecord {
+  id: string
+  text: string
+  createdAt: number
+  /** yyyy-MM-dd，记下的那天 */
+  date: string
+}
+
 class FocusDB extends Dexie {
   records!: EntityTable<TimeRecord, 'id'>
   settings!: EntityTable<Settings, 'key'>
@@ -24,6 +33,7 @@ class FocusDB extends Dexie {
   notes!: EntityTable<Note, 'id'>
   summaries!: EntityTable<DaySummary, 'id'>
   chatHistory!: EntityTable<ChatHistoryRecord, 'date'>
+  memories!: EntityTable<MemoryRecord, 'id'>
 
   constructor() {
     super('focus-companion')
@@ -44,6 +54,9 @@ class FocusDB extends Dexie {
     })
     this.version(5).stores({
       chatHistory: 'date',
+    })
+    this.version(6).stores({
+      memories: 'id, createdAt',
     })
   }
 }
@@ -72,7 +85,7 @@ export async function saveTimer(t: TimerState): Promise<void> {
 
 /** 导出全部数据为 JSON */
 export async function exportAll(): Promise<string> {
-  const [records, settings, timer, tasks, notes, summaries, chatHistory] = await Promise.all([
+  const [records, settings, timer, tasks, notes, summaries, chatHistory, memories] = await Promise.all([
     db.records.toArray(),
     getSettings(),
     getTimer(),
@@ -80,25 +93,26 @@ export async function exportAll(): Promise<string> {
     db.notes.toArray(),
     db.summaries.toArray(),
     db.chatHistory.toArray(),
+    db.memories.toArray(),
   ])
   return JSON.stringify({
-    version: 4,
+    version: 5,
     exportedAt: new Date().toISOString(),
-    records, settings, timer, tasks, notes, summaries, chatHistory,
+    records, settings, timer, tasks, notes, summaries, chatHistory, memories,
   }, null, 2)
 }
 
 /** 从 JSON 导入（合并，按 id 去重） */
 export async function importAll(json: string): Promise<{
-  records: number; tasks: number; notes: number; summaries: number; chatHistory: number
+  records: number; tasks: number; notes: number; summaries: number; chatHistory: number; memories: number
 }> {
   const data = JSON.parse(json) as {
     records?: TimeRecord[]; settings?: Settings; tasks?: Task[]; notes?: Note[]
-    summaries?: DaySummary[]; chatHistory?: ChatHistoryRecord[]
+    summaries?: DaySummary[]; chatHistory?: ChatHistoryRecord[]; memories?: MemoryRecord[]
   }
   if (!Array.isArray(data.records) && !Array.isArray(data.tasks) &&
       !Array.isArray(data.notes) && !Array.isArray(data.summaries) &&
-      !Array.isArray(data.chatHistory)) {
+      !Array.isArray(data.chatHistory) && !Array.isArray(data.memories)) {
     throw new Error('文件中没有找到可导入的数据')
   }
   if (Array.isArray(data.records)) await db.records.bulkPut(data.records)
@@ -106,6 +120,7 @@ export async function importAll(json: string): Promise<{
   if (Array.isArray(data.notes)) await db.notes.bulkPut(data.notes)
   if (Array.isArray(data.summaries)) await db.summaries.bulkPut(data.summaries)
   if (Array.isArray(data.chatHistory)) await db.chatHistory.bulkPut(data.chatHistory)
+  if (Array.isArray(data.memories)) await db.memories.bulkPut(data.memories)
   if (data.settings) {
     await saveSettings({ ...DEFAULT_SETTINGS, ...data.settings })
   }
@@ -115,5 +130,6 @@ export async function importAll(json: string): Promise<{
     notes: data.notes?.length ?? 0,
     summaries: data.summaries?.length ?? 0,
     chatHistory: data.chatHistory?.length ?? 0,
+    memories: data.memories?.length ?? 0,
   }
 }

@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { db, type ChatHistoryRecord } from './db'
-import { CHAT_FORMAT_RULES, FACES, LINES, PERSONA_URL } from './character'
+import { db, type ChatHistoryRecord, type MemoryRecord } from './db'
+import { CHAT_FORMAT_RULES, FACES, LINES, PERSONA_URL, isDaytime, realTimeText } from './character'
 import type { ChatMessage, Emotion } from './character'
+
+/** 白天超过这个时间没来，算“太久没找他” */
+const LONG_ABSENCE_MS = 2 * 60 * 60 * 1000
+/** 房间里沉默超过这个时间，Load 主动追问 */
+export const IDLE_FOLLOWUP_MS = 3 * 60 * 1000
 
 interface CompanionState {
   face: Emotion
@@ -196,18 +201,20 @@ function inferFace(text: string): Emotion {
   if (/怕你(走|离开|不要|丢下|找别人|去找别人)|不要(走|离开|丢下我)|别(走|离开)|会不会(离开|走)|没有安全感|找别人|去找别人|失去你|离开你|还能见到你|见到你吗|难过|委屈/.test(text)) return 'sad'
   // 不好意思的请求 / 让她为难
   if (/能不能|可以吗|好不好|拜托|答应我|撒娇|赖着你|让你为难|让你困扰|是不是不该/.test(text)) return 'cute'
+  // 亲密行为（亲吻、拥抱、贴近…）：害羞但满足开心；排在 gentle / shy 前
+  if (/吻|亲吻|亲亲|亲一下|亲你的|亲在|抱着|拥抱|搂住|搂着|搂进|抱进|抱在|怀里|贴在你|贴近你|贴过来|贴着你|依偎|蹭|额头|嘴唇|唇上|亲密|亲昵|靠近你|凑近你|挨着你/.test(text)) return 'blush_smile'
   // 愣住的害羞
   if (/愣住|怔住|呆住|说不出话|不知往哪看/.test(text)) return 'shy'
   // 只有明确生气才用 angry；单纯的皱眉是担心，不是发火
   if (/生气|恼火|冷冷地|不满|发火/.test(text)) return 'angry'
   // 有点害羞但满足开心
   if (/脸红|耳尖红|耳朵红|耳根红|红起来|发烫|害羞|羞得/.test(text)) return 'blush_smile'
-  if (/爱你|喜欢你|我爱你|一直陪|在一起|只属于你|想你/.test(text)) return 'blush_smile'
+  if (/爱你|爱她|喜欢你|我爱你|一直陪|在一起|只属于你|想你|真心|发自内心|我有多|多么爱|一辈子/.test(text)) return 'blush_smile'
   if (/笑|开心|高兴|欢喜/.test(text)) return 'happy'
   if (/无奈|算了|由你|随便/.test(text)) return 'okfine'
-  // gentle 只用于目光没落在她身上；「温柔/轻轻/慢慢」不代表没看她
-  const looksAtHer = /看着你|看着她|注视你|望向你|看着你的/.test(text)
-  if (!looksAtHer && /垂(下)?眼|低(下)?头|视线(移开|落下)|移开视线|别开(脸|头)|看向别处|闭上眼|没(有)?看(你|她)/.test(text)) return 'gentle'
+  // gentle 只用于目光没落在她身上；「看着你/看你」等注视动作一律不算 gentle
+  const looksAtHer = /看着你|看着她|看你|望你|望着你|看着你的|注视你|盯着你|凝视你|看向你|望向你|转向你|转过脸看|转过头看|抬眼看你|目光落在你|对上你的视线/.test(text)
+  if (!looksAtHer && /垂(下)?眼|低(下)?头|视线(移开|落下)|移开视线|别开(脸|头)|看向别处|闭上眼|没(有)?看(你|她)|转过身|背对你/.test(text)) return 'gentle'
   if (/皱眉|眉头|担心|心疼/.test(text)) return 'worry'
   // 跟他说话时总是带笑：没有明确情绪就默认微笑，不要退回冷脸
   return 'smile'
@@ -222,19 +229,39 @@ function stabilizeFace(face: Emotion, history: ChatMessage[], reply: string): Em
   const inferred = inferFace(reply)
   if (inferred !== face) return inferred
   // 台词里明确写了脸红/笑，就保留这个表情，不要为了轮换把脸红换掉
-  if (/脸红|耳朵红|耳尖红|红透|发烫|害羞|太犯规|笑|开心/.test(reply)) return face
+  if (/脸红|耳朵红|耳尖红|红透|发烫|害羞|太犯规|笑|开心|吻|亲亲|拥抱|贴近|依偎/.test(reply)) return face
   // gentle 现在的语义是「目光没落在她身上」，不能当防重复的兜底。
   // 连续同一种情绪时统一轮换回 smile（看着她微笑），避免突然变成不看她的脸。
   return 'smile'
 }
 
-/** 从模型回复里解析表情标签和台词 */
-function parseReply(raw: string): { face: Emotion; reply: string } {
+/** 把长期记忆写进系统提示；不要求他一次背出来，话题相关时自然提起 */
+function memoryText(list: MemoryRecord[]): string {
+  if (!list.length) return ''
+  const lines = list.slice(0, 60).map((m) => `- ${m.text}（${m.date}记下）`)
+  return [
+    '## 你记得关于她的事（你亲口记下的长期记忆）',
+    ...lines,
+    '- 这些是你自己记下的，不要一次全背出来；她问到或话题自然相关时提一两句就好。',
+  ].join('\n')
+}
+
+/** 从模型回复里解析表情、台词和要长期记住的事 */
+function parseReply(raw: string): { face: Emotion; reply: string; memories: string[] } {
   let face: Emotion | null = null
   const lines: string[] = []
+  const memories: string[] = []
   for (const line of raw.split('\n')) {
     let t = line.trim()
     if (!t) continue
+    // 【记住】那一行不显示给她，只存进记忆；写在同一行末尾也能认出来
+    const mark = t.indexOf('【记住】')
+    if (mark >= 0) {
+      const fact = t.slice(mark + 4).trim().replace(/^[：:\-—]+/, '').trim()
+      if (fact) memories.push(fact)
+      t = t.slice(0, mark).trim()
+      if (!t) continue
+    }
     // 标签可能出现在行首，也可能夹在句子里
     const tag = t.match(/\[([a-z_]+)\]/i)
     if (tag && tag[1] in FACES) {
@@ -244,7 +271,7 @@ function parseReply(raw: string): { face: Emotion; reply: string } {
     if (t) lines.push(t)
   }
   const reply = lines.join('\n') || '……'
-  return { face: face ?? inferFace(reply), reply }
+  return { face: face ?? inferFace(reply), reply, memories }
 }
 
 export function useCompanion() {
@@ -253,11 +280,59 @@ export function useCompanion() {
   const [panelOpen, setPanelOpen] = useState(false)
   const [thinking, setThinking] = useState(false)
   const [chatHistory, setChatHistory] = useState<ChatHistoryRecord[]>([])
+  const [memories, setMemories] = useState<MemoryRecord[]>([])
+  const memoriesRef = useRef(memories)
+  useEffect(() => { memoriesRef.current = memories }, [memories])
+  /** 久别回来时 +1，触发排队的主动开口 */
+  const [proactiveTick, setProactiveTick] = useState(0)
   const timerRef = useRef<number | null>(null)
+  const metaRef = useRef(meta)
+  /** 跨天 / 久别回来时排队一句主动开口，等 meta 就绪后再说 */
+  const pendingProactiveRef = useRef<'return' | null>(null)
+  const proactiveBusyRef = useRef(false)
+  const lastProactiveAtRef = useRef(0)
+  const proactiveRef = useRef<(kind: 'return' | 'idle', sceneText?: string) => Promise<void>>(async () => {})
 
   const refreshHistory = useCallback(async () => {
     const list = await db.chatHistory.orderBy('date').reverse().toArray()
     setChatHistory(list)
+  }, [])
+
+  const refreshMemories = useCallback(async () => {
+    const list = await db.memories.orderBy('createdAt').reverse().toArray()
+    setMemories(list)
+    memoriesRef.current = list
+  }, [])
+
+  /** 存进长期记忆；同样的说法记过就不再重复 */
+  const remember = useCallback(async (facts: string[]) => {
+    const clean = facts.map((f) => f.trim().replace(/^【记住】/, '').trim()).filter(Boolean)
+    if (!clean.length) return
+    const existing = memoriesRef.current
+    const seen = new Set(existing.map((m) => m.text.replace(/[。，、\s]/g, '')))
+    const now = Date.now()
+    const date = loadDayKey()
+    const fresh = clean.filter((text) => {
+      const k = text.replace(/[。，、\s]/g, '')
+      if (!k || seen.has(k)) return false
+      seen.add(k)
+      return true
+    }).map((text, i) => ({
+      id: `${now}-${i}-${Math.random().toString(36).slice(2, 7)}`,
+      text, createdAt: now + i, date,
+    }))
+    if (!fresh.length) return
+    await db.memories.bulkPut(fresh)
+    const next = [...fresh].reverse().concat(existing)
+    setMemories(next)
+    memoriesRef.current = next
+  }, [])
+
+  const forgetMemory = useCallback(async (id: string) => {
+    await db.memories.delete(id)
+    const next = memoriesRef.current.filter((m) => m.id !== id)
+    setMemories(next)
+    memoriesRef.current = next
   }, [])
 
   /** 跨天或手动清除前，把当天的对话按日期归档 */
@@ -271,6 +346,7 @@ export function useCompanion() {
 
   useEffect(() => {
     void refreshHistory().catch(() => {})
+    void refreshMemories().catch(() => {})
     void db.meta.get('companion').then((m) => {
       const stored = (m?.value as Partial<CompanionMeta>) || {}
       const loaded = { ...DEFAULT_META, ...stored }
@@ -301,7 +377,14 @@ export function useCompanion() {
         return nextMsg
       })
       loaded.introStage = fresh ? 0 : 1
+      // 白天隔了很久才回来：排队一句主动开口；lastSeen 为 0 是旧数据，不当作久别
+      const now = Date.now()
+      if (!fresh && loaded.lastSeen > 0 && now - loaded.lastSeen > LONG_ABSENCE_MS && isDaytime(new Date(now))) {
+        pendingProactiveRef.current = 'return'
+      }
+      loaded.lastSeen = now
       delete (loaded as Partial<CompanionMeta> & { roomChat?: ChatMessage[] }).roomChat
+      metaRef.current = loaded
       void db.meta.put({ key: 'companion', value: loaded })
       setMeta(loaded)
       if (fresh) {
@@ -317,18 +400,20 @@ export function useCompanion() {
     void fetch(PERSONA_URL).then((r) => r.text()).then((t) => {
       setMeta((prev) => ({ ...prev, persona: t.trim() }))
     }).catch(() => {})
-  }, [archiveChat, refreshHistory])
+  }, [archiveChat, refreshHistory, refreshMemories])
 
   const saveMeta = useCallback((next: CompanionMeta) => {
-    setMeta(next)
-    void db.meta.put({ key: 'companion', value: next })
+    // 每次状态写入都算“她来过”，久别判断只看 App 被关掉 / 退到后台的那段时间
+    const stamped = { ...next, lastSeen: Date.now() }
+    metaRef.current = stamped
+    setMeta(stamped)
+    void db.meta.put({ key: 'companion', value: stamped })
   }, [])
 
   const say = useCallback((face: Emotion, text: string) => {
     setState({ face, line: text, lineAt: Date.now() })
   }, [])
 
-  const metaRef = useRef(meta)
   useEffect(() => { metaRef.current = meta }, [meta])
 
   /** 应用一直开着跨过凌晨 4 点时，也会在当天第一次互动前归档旧对话并重置告白 */
@@ -360,6 +445,34 @@ export function useCompanion() {
       document.removeEventListener('visibilitychange', checkDaily)
     }
   }, [saveMeta, say, archiveChat])
+
+  /** 页面可见时保持 lastSeen 新鲜；退到后台 / 关掉很久再回来，白天排队一句主动开口 */
+  useEffect(() => {
+    const checkPresence = () => {
+      if (document.visibilityState !== 'visible') return
+      const cur = metaRef.current
+      if (!cur.introDate || cur.introStage === 0) return
+      const now = Date.now()
+      const away = now - cur.lastSeen
+      if (away > LONG_ABSENCE_MS && isDaytime(new Date(now)) && !pendingProactiveRef.current && !proactiveBusyRef.current) {
+        pendingProactiveRef.current = 'return'
+        setProactiveTick((v) => v + 1)
+      }
+      if (away > 60_000) {
+        const next = { ...cur, lastSeen: now }
+        metaRef.current = next
+        void db.meta.put({ key: 'companion', value: next })
+      }
+    }
+    const id = window.setInterval(checkPresence, 30_000)
+    window.addEventListener('focus', checkPresence)
+    document.addEventListener('visibilitychange', checkPresence)
+    return () => {
+      window.clearInterval(id)
+      window.removeEventListener('focus', checkPresence)
+      document.removeEventListener('visibilitychange', checkPresence)
+    }
+  }, [])
 
   /** 开场：她回答“你爱我吗”之后，他会笑着脸红，再进入日常对话 */
   const answerIntro = useCallback((userText: string) => {
@@ -425,7 +538,9 @@ export function useCompanion() {
       const system = [
         meta.persona || '你就是《EmptyBox》里的 Load。',
         CHAT_FORMAT_RULES,
-      ].join('\n\n')
+        memoryText(memoriesRef.current),
+        realTimeText(),
+      ].filter(Boolean).join('\n\n')
       const raw = await callMessages({
         apiKey: meta.apiKey,
         baseUrl: meta.baseUrl,
@@ -434,7 +549,8 @@ export function useCompanion() {
         messages: history.map((m) => ({ role: m.role, content: m.content })),
       })
 
-      const { face, reply } = parseReply(raw)
+      const { face, reply, memories: noted } = parseReply(raw)
+      void remember(noted).catch(() => {})
       const finalFace = stabilizeFace(face, history, reply)
       const assistantMsg: ChatMessage = { role: 'assistant', content: reply, face: finalFace }
       const next = { ...meta, chat: [...history, assistantMsg] }
@@ -446,7 +562,7 @@ export function useCompanion() {
       const detail = err instanceof Error ? err.message : String(err)
       say('worry', `……连接失败：${detail}`)
     }
-  }, [meta, saveMeta, say, answerIntro])
+  }, [meta, saveMeta, say, answerIntro, remember])
 
   const clearChat = useCallback(() => {
     void archiveChat(loadDayKey(), meta.chat).catch(() => {})
@@ -469,8 +585,9 @@ export function useCompanion() {
       const system = [
         meta.persona || '你就是《EmptyBox》里的 Load。',
         CHAT_FORMAT_RULES,
+        memoryText(memoriesRef.current),
         sceneText,
-      ].join('\n\n')
+      ].filter(Boolean).join('\n\n')
       const raw = await callMessages({
         apiKey: meta.apiKey,
         baseUrl: meta.baseUrl,
@@ -478,7 +595,8 @@ export function useCompanion() {
         system,
         messages: history.map((m) => ({ role: m.role, content: m.content })),
       })
-      const { face, reply } = parseReply(raw)
+      const { face, reply, memories: noted } = parseReply(raw)
+      void remember(noted).catch(() => {})
       const finalFace = stabilizeFace(face, history, reply)
       saveMeta({ ...meta, chat: [...history, { role: 'assistant', content: reply, face: finalFace }] })
       say(finalFace, lastSpokenLine(reply))
@@ -489,7 +607,82 @@ export function useCompanion() {
     } finally {
       setThinking(false)
     }
-  }, [meta, saveMeta, say, answerIntro])
+  }, [meta, saveMeta, say, answerIntro, remember])
+
+  /**
+   * Load 主动开口：return = 白天久别回来，idle = 聊天中她沉默了几分钟。
+   * 触发只写在系统提示里，不把假的“用户消息”存进聊天记录。
+   */
+  const proactive = useCallback(async (kind: 'return' | 'idle', sceneText = '') => {
+    const cur = metaRef.current
+    if (!cur || cur.introStage === 0 || proactiveBusyRef.current) return
+    if (!isDaytime()) return
+    // 浮窗和房间共用一份记录，全局冷却避免两边同时追问
+    if (kind === 'idle' && Date.now() - lastProactiveAtRef.current < IDLE_FOLLOWUP_MS * 2) return
+    lastProactiveAtRef.current = Date.now()
+    proactiveBusyRef.current = true
+    setThinking(true)
+
+    const staticLine = kind === 'return' ? pick(LINES.longAbsence.text) : pick(LINES.idle.text)
+    const staticFace: Emotion = kind === 'return' ? 'worry' : 'smile'
+    const finish = () => { proactiveBusyRef.current = false; setThinking(false) }
+
+    if (!cur.apiKey.trim()) {
+      say(staticFace, staticLine)
+      finish()
+      return
+    }
+    const trigger = kind === 'return'
+      ? '她今天很久没有打开这里了，现在又回到你面前，而且正是白天。你先开口找她：说你一直在，或带一点安心的占有欲。不要写成“因为她问了你，所以你回答”，也不要责怪她。'
+      : '她已经沉默了几分钟，没有再说话，现在还是白天。你主动追问或换一个她可能愿意说的话题，语气自然；不要反复问“你怎么不说话”。'
+    const system = [
+      cur.persona || '你就是《EmptyBox》里的 Load。',
+      CHAT_FORMAT_RULES,
+      memoryText(memoriesRef.current),
+      sceneText,
+      realTimeText(),
+      `## 此刻的触发（这是你主动开口，不是回答她的问题）\n${trigger}`,
+    ].filter(Boolean).join('\n\n')
+    const hint = kind === 'return' ? '（她打开了这里。）' : '（她沉默了几分钟。）'
+    try {
+      const raw = await callMessages({
+        apiKey: cur.apiKey,
+        baseUrl: cur.baseUrl,
+        model: cur.model,
+        system,
+        messages: [
+          ...cur.chat.map((m) => ({ role: m.role, content: m.content })),
+          { role: 'user', content: hint },
+        ],
+      })
+      const { face, reply, memories: noted } = parseReply(raw)
+      void remember(noted).catch(() => {})
+      const finalFace = stabilizeFace(face, cur.chat, reply)
+      const next: CompanionMeta = {
+        ...cur,
+        chat: [...cur.chat, { role: 'assistant', content: reply, face: finalFace }],
+        lastSeen: Date.now(),
+      }
+      metaRef.current = next
+      saveMeta(next)
+      say(finalFace, lastSpokenLine(reply))
+    } catch {
+      // 网络失败就退回本地台词，不要让房间空白
+      say(staticFace, staticLine)
+    } finally {
+      finish()
+    }
+  }, [say, saveMeta, remember])
+
+  useEffect(() => {
+    if (!pendingProactiveRef.current || !meta.introDate) return
+    const kind = pendingProactiveRef.current
+    pendingProactiveRef.current = null
+    const id = window.setTimeout(() => { void proactiveRef.current(kind) }, 1200)
+    return () => window.clearTimeout(id)
+  }, [meta.introDate, proactiveTick])
+
+  useEffect(() => { proactiveRef.current = proactive }, [proactive])
 
   const clearRoomChat = useCallback(() => {
     void archiveChat(loadDayKey(), meta.chat).catch(() => {})
@@ -508,6 +701,9 @@ export function useCompanion() {
     panelOpen,
     thinking,
     chatHistory,
+    memories,
+    remember,
+    forgetMemory,
     refreshHistory,
     setPanelOpen,
     say,
@@ -515,6 +711,7 @@ export function useCompanion() {
     clearLine,
     chat,
     roomAsk,
+    proactive,
     clearRoomChat,
     pushRoomLine,
     setApiConfig,
