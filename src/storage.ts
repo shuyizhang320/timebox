@@ -90,3 +90,43 @@ export async function restoreFromFolder(): Promise<{ ok: boolean; message: strin
 export async function clearFolder(): Promise<void> {
   await db.meta.delete(HANDLE_KEY)
 }
+
+/** 上次自动备份的时间戳 */
+export const AUTO_BACKUP_KEY = 'autoBackupAt'
+
+/** 本地日期 yyyy-MM-dd */
+function localDate(d: Date): string {
+  const m = `${d.getMonth() + 1}`.padStart(2, '0')
+  const day = `${d.getDate()}`.padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
+
+/** 下载一份备份文件，文件名带当天日期 */
+export function downloadBackup(json: string, now = new Date()): string {
+  const name = `timebox备份 ${localDate(now)}.json`
+  const blob = new Blob([json], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  // 过一会儿再释放，避免下载还没开始链接就失效
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  return name
+}
+
+/**
+ * 每天第一次打开网站时，自动下载一份备份到手机的下载目录。
+ * 还没有任何数据时不下载。返回下载的文件名；当天已经备份过或没有数据时返回 null。
+ */
+export async function autoBackup(now = new Date()): Promise<string | null> {
+  const last = await db.meta.get(AUTO_BACKUP_KEY)
+  if (typeof last?.value === 'number' && localDate(new Date(last.value)) === localDate(now)) return null
+  const [records, tasks, notes, summaries, chatHistory, memories] = await Promise.all([
+    db.records.count(), db.tasks.count(), db.notes.count(),
+    db.summaries.count(), db.chatHistory.count(), db.memories.count(),
+  ])
+  if (!(records || tasks || notes || summaries || chatHistory || memories)) return null
+  await db.meta.put({ key: AUTO_BACKUP_KEY, value: now.getTime() })
+  return downloadBackup(await exportAll(), now)
+}

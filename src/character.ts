@@ -192,6 +192,32 @@ export function roomBgUrl(place: PlaceId, tod: TodId): string {
   return asset(`/character/bg/${ROOM_PLACES[place].bg[tod]}.webp`)
 }
 
+/** 他在这些地点时会专心做自己的事，她来了才停下来 */
+const PLACE_ACTIVITY: Partial<Record<PlaceId, string>> = {
+  desk: '你刚才正坐在书桌前忙自己的“工作”：整理和她在一起的记录数据。她来找你时，你刚停下来，手里的事还没做完。',
+  window: '你刚才正在窗边做自己的爱好：读《各自的朝圣路》、转魔方，或者做手工书签，具体是哪一件由你决定。她来找你时，你刚停下来，手里的事还没做完。',
+}
+
+/**
+ * 按真实时间决定打开房间时他在哪里：
+ * - 22:00 到次日 9:00 在卧室；
+ * - 其余时间多数在客厅沙发，偶尔在窗边或书桌。
+ * 同一天的同一段时间里结果固定，刷新页面不会变。
+ */
+export function autoPlace(d = new Date()): PlaceId {
+  const h = d.getHours()
+  if (h >= 22 || h < 9) return 'bed'
+  const slot = h < 13 ? 0 : h < 17 ? 1 : 2
+  const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}-${slot}`
+  let n = 0
+  for (let i = 0; i < key.length; i++) n = (Math.imul(n, 31) + key.charCodeAt(i)) >>> 0
+  n = Math.imul(n ^ (n >>> 15), 2246822519) >>> 0
+  const r = n % 100
+  if (r < 75) return 'sofa'
+  if (r < 88) return 'window'
+  return 'desk'
+}
+
 /** 把当前场景写进模型提示，让回复贴合此刻的环境 */
 export function roomSceneText(place: PlaceId, tod: TodId, outfit: OutfitId): string {
   return [
@@ -200,6 +226,7 @@ export function roomSceneText(place: PlaceId, tod: TodId, outfit: OutfitId): str
     `- 时间：${TOD_LABEL[tod]}。${tod === 'night' ? '屋子里很安静，只有灯亮着。' : ''}`,
     `- ${realTimeText()}场景时段只是氛围，真实日期和时刻以这一行为准；你能准确回答她问的“现在几点”“今天几号”。`,
     `- 你穿着${OUTFIT_LABEL[outfit]}。`,
+    ...(PLACE_ACTIVITY[place] ? [`- ${PLACE_ACTIVITY[place]}`] : []),
     '- 你们已经回到普通的生活里。他就在这里，离她很近。',
     '- 你的回复要贴合这个空间：沙发、窗、灯光、安静的呼吸、和两个人都知道却不说破的过去。',
   ].join('\n')

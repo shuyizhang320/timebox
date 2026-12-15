@@ -235,6 +235,26 @@ p { margin: 0; }
 .config-test { font-size: 11px; line-height: 1.6; margin: 8px 0; padding: 8px 10px; border-radius: 8px; word-break: break-all; }
 .config-test.ok { color: #1a7f4b; background: #e8f7ee; }
 .config-test.fail { color: #a33; background: #fdeeee; }
+
+/* 语音朗读：气泡本身不变，只在气泡下面加一个小的朗读按钮 */
+.msg-body { display: flex; flex-direction: column; align-items: flex-start; max-width: 78%; min-width: 0; }
+.msg-body .msg-bubble { max-width: 100%; min-width: 0; }
+.tts-btn {
+  margin-top: 2px; padding: 1px 4px; border: 0; background: none;
+  color: var(--muted); font-size: 11px; line-height: 1.5; cursor: pointer; border-radius: 6px;
+}
+.tts-btn:hover { color: var(--primary); }
+.tts-error { margin: 0; padding: 6px 14px; font-size: 12px; line-height: 1.6; color: #a33; background: #fdeeee; border-top: 1px solid var(--border); }
+.tts-key { flex: 1; min-width: 0; }
+.room-tts {
+  position: absolute; right: 10px; top: 8px; padding: 2px 8px;
+  border: 1px solid rgba(190,170,255,.35); border-radius: 10px; background: rgba(9,8,15,.5);
+  color: #d9ccff; font-size: 12px; line-height: 1.5; cursor: pointer;
+}
+.room-tts:hover { border-color: rgba(190,170,255,.7); }
+.room-tts.speaking { color: #fff; border-color: #b9a2ff; }
+.room-tts:disabled { opacity: .5; cursor: default; }
+.dlg-error { position: absolute; left: 14px; bottom: 6px; max-width: 62%; color: #ff9c9c; font-size: 11px; line-height: 1.4; text-align: left; }
 .chat-history-bar {
   display: flex; align-items: center; gap: 8px; padding: 8px 14px;
   border-bottom: 1px solid var(--border); background: #faf9ff;

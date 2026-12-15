@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { CHAT_AVATAR, isDaytime } from '../character'
+import type { Emotion } from '../character'
 import { IDLE_FOLLOWUP_MS, loadDayKey } from '../useCompanion'
 import type { useCompanion } from '../useCompanion'
+import { speak, stopSpeak, useTts } from '../tts'
 import { MemoryModal } from './MemoryModal'
 
 type Companion = ReturnType<typeof useCompanion>
@@ -39,6 +41,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
   const [key, setKey] = useState(meta.apiKey)
   const [baseUrl, setBaseUrl] = useState(meta.baseUrl)
   const [model, setModel] = useState(meta.model)
+  const tts = useTts()
   const messagesRef = useRef<HTMLDivElement>(null)
   const lastActivityRef = useRef(Date.now())
   const markActivity = () => { lastActivityRef.current = Date.now() }
@@ -249,7 +252,21 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
             {shownChat.map((m, i) => (
               <div key={i} className={m.role === 'user' ? 'msg user' : 'msg load'}>
                 {m.role === 'assistant' && <img className="msg-avatar" src={CHAT_AVATAR} alt="" />}
-                <div className="msg-bubble">{m.content}</div>
+                <div className="msg-body">
+                  <div className="msg-bubble">{m.content}</div>
+                  {m.role === 'assistant' && (
+                    <button
+                      className="tts-btn"
+                      title={tts.id === `panel-${i}` ? '停止朗读' : '朗读这条回复'}
+                      onClick={() => {
+                        if (tts.id === `panel-${i}`) stopSpeak()
+                        else void speak(`panel-${i}`, m.content, (m.face as Emotion | undefined) ?? 'smile')
+                      }}
+                    >
+                      {tts.id === `panel-${i}` ? '■ 停止' : '🔊 朗读'}
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
             {thinking && (
@@ -259,6 +276,7 @@ export function CompanionWidget({ companion, context, onEnterRoom }: Props) {
               </div>
             )}
           </div>
+          {tts.error && <p className="tts-error">{tts.error}</p>}
 
           <div className="chat-input-row">
             <input

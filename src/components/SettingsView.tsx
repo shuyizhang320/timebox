@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { exportAll, importAll, saveSettings } from '../db'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db, exportAll, importAll, saveSettings } from '../db'
 import type { Settings } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
 import {
+  AUTO_BACKUP_KEY,
   checkFolderPermission,
   clearFolder,
   DATA_FILENAME,
+  downloadBackup,
   isFileSystemSupported,
   pickFolder,
   requestFolderPermission,
   restoreFromFolder,
   syncToFolder,
 } from '../storage'
+import { getTtsApiKey, playSample, saveTtsApiKey } from '../tts'
 
 interface Props {
   settings: Settings
@@ -24,6 +28,24 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
   const [catName, setCatName] = useState('')
   const fileRef = useRef<HTMLInputElement | null>(null)
   const [folderInfo, setFolderInfo] = useState<{ name: string; status: PermissionState } | null>(null)
+  const lastAutoBackup = useLiveQuery(() => db.meta.get(AUTO_BACKUP_KEY), [], undefined)
+  const [ttsKey, setTtsKey] = useState('')
+  const [ttsMsg, setTtsMsg] = useState<{ ok: boolean; message: string } | null>(null)
+  const [ttsBusy, setTtsBusy] = useState(false)
+  useEffect(() => { void getTtsApiKey().then(setTtsKey) }, [])
+
+  const saveTts = async () => {
+    await saveTtsApiKey(ttsKey)
+    flash(ttsKey.trim() ? '阿里云 API Key 已保存' : '已清空阿里云 API Key')
+  }
+
+  const testTts = async () => {
+    if (!ttsKey.trim()) { setTtsMsg({ ok: false, message: '请先填写阿里云 API Key' }); return }
+    setTtsBusy(true); setTtsMsg(null)
+    const r = await playSample(ttsKey.trim())
+    setTtsMsg(r)
+    setTtsBusy(false)
+  }
 
   const refreshFolder = () => { void checkFolderPermission().then(setFolderInfo) }
   useEffect(() => { refreshFolder() }, [])
@@ -41,13 +63,7 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
 
   const doExport = async () => {
     const data = await exportAll()
-    const blob = new Blob([data], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `timebox备份-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(url)
+    downloadBackup(data)
     flash('备份文件已下载')
   }
 
@@ -217,6 +233,27 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
             setCatName('')
           }}>添加</button>
         </div>
+      </section>
+
+      <section className="settings-card">
+        <h2>自动备份</h2>
+        <p className="settings-hint">每天第一次打开网站时，会自动把一份备份文件（文件名带日期）存到手机的下载目录。还没有任何记录时不会下载。</p>
+        <p className="settings-hint">
+          {typeof lastAutoBackup?.value === 'number'
+            ? `上次自动备份：${new Date(lastAutoBackup.value).toLocaleString('zh-CN', { hour12: false })}`
+            : '还没有自动备份过'}
+        </p>
+      </section>
+
+      <section className="settings-card">
+        <h2>语音朗读</h2>
+        <p className="settings-hint">填写阿里云百炼的 API Key，就能在聊天面板和 Load 的房间里点「朗读」听 Load 说话。朗读用的是你复刻的固定音色，只读台词，不读括号里的动作。Key 只保存在这台设备的浏览器里。</p>
+        <div className="backup-actions">
+          <input className="input tts-key" type="password" value={ttsKey} onChange={(e) => setTtsKey(e.target.value)} placeholder="阿里云 API Key" autoComplete="off" />
+          <button className="btn btn-ghost" disabled={ttsBusy} onClick={() => void testTts()}>{ttsBusy ? '试听中…' : '试听'}</button>
+          <button className="btn btn-primary" onClick={() => void saveTts()}>保存</button>
+        </div>
+        {ttsMsg && <p className={`config-test ${ttsMsg.ok ? 'ok' : 'fail'}`}>{ttsMsg.message}</p>}
       </section>
 
       <section className="settings-card">

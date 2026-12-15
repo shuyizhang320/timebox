@@ -13,7 +13,7 @@ import { SummaryView } from './components/SummaryView'
 import { SettingsView } from './components/SettingsView'
 import { CompanionWidget } from './components/Companion'
 import { RoomView } from './components/RoomView'
-import { hasFolder, syncToFolder } from './storage'
+import { autoBackup, hasFolder, syncToFolder } from './storage'
 import { catchUpSummaries } from './summary'
 
 type Tab = 'timer' | 'records' | 'plan' | 'notes' | 'summary' | 'room' | 'settings'
@@ -49,6 +49,15 @@ export default function App() {
     void getSettings().then((s) => { setSettings(s); setReady(true) })
     void hasFolder().then((h) => { if (h) void syncToFolder() })
   }, [])
+
+  // 每天第一次打开时自动下载备份；从后台回到前台时也检查一次
+  useEffect(() => {
+    if (!ready) return
+    void autoBackup().catch(() => {})
+    const onVisible = () => { if (document.visibilityState === 'visible') void autoBackup().catch(() => {}) }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [ready])
 
   // 番茄钟状态变化 → 角色反应
   useEffect(() => {
