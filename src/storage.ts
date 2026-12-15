@@ -45,13 +45,20 @@ export async function requestFolderPermission(): Promise<PermissionState> {
   return handle.requestPermission({ mode: 'readwrite' })
 }
 
-/** 把当前全部数据写入授权文件夹中的 JSON 文件 */
-export async function syncToFolder(): Promise<{ ok: boolean; message: string }> {
+/** 当前有没有写入权限；interactive 为 true 且没有权限时，会当场弹出授权确认（必须在用户的点击操作里调用） */
+async function ensureWritable(handle: FileSystemDirectoryHandle, interactive: boolean): Promise<boolean> {
+  const options = { mode: 'readwrite' as const }
+  if ((await handle.queryPermission(options)) === 'granted') return true
+  if (!interactive) return false
+  return (await handle.requestPermission(options)) === 'granted'
+}
+
+/** 把当前全部数据写入授权文件夹中的 JSON 文件。interactive 为 true 时，授权失效会当场请求授权 */
+export async function syncToFolder(options: { interactive?: boolean } = {}): Promise<{ ok: boolean; message: string }> {
   const handle = await getHandle()
   if (!handle) return { ok: false, message: '还没有设置保存位置' }
   try {
-    const permission = await handle.queryPermission({ mode: 'readwrite' })
-    if (permission !== 'granted') return { ok: false, message: '需要重新授权文件夹' }
+    if (!(await ensureWritable(handle, Boolean(options.interactive)))) return { ok: false, message: '没有获得文件夹的写入授权，数据仍保存在浏览器里' }
     const file = await handle.getFileHandle(DATA_FILENAME, { create: true })
     const writable = await file.createWritable()
     await writable.write(await exportAll())
@@ -62,13 +69,12 @@ export async function syncToFolder(): Promise<{ ok: boolean; message: string }> 
   }
 }
 
-/** 从授权文件夹的 JSON 文件恢复数据 */
-export async function restoreFromFolder(): Promise<{ ok: boolean; message: string }> {
+/** 从授权文件夹的 JSON 文件恢复数据。interactive 为 true 时，授权失效会当场请求授权 */
+export async function restoreFromFolder(options: { interactive?: boolean } = {}): Promise<{ ok: boolean; message: string }> {
   const handle = await getHandle()
   if (!handle) return { ok: false, message: '还没有设置保存位置' }
   try {
-    const permission = await handle.queryPermission({ mode: 'readwrite' })
-    if (permission !== 'granted') return { ok: false, message: '需要重新授权文件夹' }
+    if (!(await ensureWritable(handle, Boolean(options.interactive)))) return { ok: false, message: '没有获得文件夹的读取授权' }
     let text: string | null = null
     for (const name of [DATA_FILENAME, LEGACY_DATA_FILENAME]) {
       try {

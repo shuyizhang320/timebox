@@ -25,6 +25,9 @@ interface Props {
 
 export function SettingsView({ settings, onSettingsChange, onFolderChange }: Props) {
   const [msg, setMsg] = useState('')
+  const [msgKind, setMsgKind] = useState<'ok' | 'fail'>('ok')
+  const [saving, setSaving] = useState(false)
+  const flashTimer = useRef<number | null>(null)
   const [catName, setCatName] = useState('')
   const fileRef = useRef<HTMLInputElement | null>(null)
   const [folderInfo, setFolderInfo] = useState<{ name: string; status: PermissionState } | null>(null)
@@ -56,9 +59,11 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
     void saveSettings(next)
   }
 
-  const flash = (text: string) => {
+  const flash = (text: string, kind: 'ok' | 'fail' = 'ok') => {
     setMsg(text)
-    window.setTimeout(() => setMsg(''), 3500)
+    setMsgKind(kind)
+    if (flashTimer.current) window.clearTimeout(flashTimer.current)
+    flashTimer.current = window.setTimeout(() => setMsg(''), 3500)
   }
 
   const doExport = async () => {
@@ -73,7 +78,7 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
       flash(`导入成功：${result.records} 条时间记录、${result.tasks} 项计划、${result.notes} 条随记、${result.chatHistory} 天聊天记录`)
       window.location.reload()
     } catch {
-      flash('导入失败：文件格式不对')
+      flash('导入失败：文件格式不对', 'fail')
     }
   }
 
@@ -86,7 +91,7 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
         const s = await syncToFolder()
         flash(`保存位置已设为「${r.name}」，${s.message}`)
       } else {
-        flash(`已选择「${r.name}」，但没有获得写入权限`)
+        flash(`已选择「${r.name}」，但没有获得写入权限`, 'fail')
       }
     } catch {
       // 用户取消选择，静默
@@ -97,18 +102,29 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
     const status = await requestFolderPermission()
     refreshFolder()
     onFolderChange()
-    flash(status === 'granted' ? '已重新授权，可以继续自动保存' : '仍未获得授权')
+    flash(status === 'granted' ? '已重新授权，可以继续自动保存' : '仍未获得授权', status === 'granted' ? 'ok' : 'fail')
   }
 
   const doSync = async () => {
-    const r = await syncToFolder()
-    flash(r.message)
+    setSaving(true)
+    try {
+      const r = await syncToFolder({ interactive: true })
+      flash(r.message, r.ok ? 'ok' : 'fail')
+      if (r.ok) refreshFolder()
+    } finally {
+      setSaving(false)
+    }
   }
 
   const doRestore = async () => {
-    const r = await restoreFromFolder()
-    flash(r.ok ? `${r.message}，即将刷新` : r.message)
-    if (r.ok) window.setTimeout(() => window.location.reload(), 800)
+    setSaving(true)
+    try {
+      const r = await restoreFromFolder({ interactive: true })
+      flash(r.ok ? `${r.message}，即将刷新` : r.message, r.ok ? 'ok' : 'fail')
+      if (r.ok) window.setTimeout(() => window.location.reload(), 800)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const doClear = async () => {
@@ -147,11 +163,11 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
                 {folderInfo.status === 'granted' ? '✓ 自动保存已开启' : '! 需要重新授权才能保存'}
               </div>
             </div>
-            <p className="settings-hint">每次记录变动后会自动把全部数据写入这个文件夹。浏览器重启后若提示需要授权，点「重新授权」即可。</p>
+            <p className="settings-hint">每次记录变动后会自动把全部数据写入这个文件夹。浏览器重启或切换页面后授权可能失效，这时点「立即保存」会当场请你确认授权；也可以点「重新授权」。</p>
             <div className="backup-actions">
               {folderInfo.status !== 'granted' && <button className="btn btn-primary" onClick={() => void doRequest()}>重新授权</button>}
-              <button className="btn btn-ghost" onClick={() => void doSync()}>立即保存</button>
-              <button className="btn btn-ghost" onClick={() => void doRestore()}>从文件恢复</button>
+              <button className="btn btn-ghost" disabled={saving} onClick={() => void doSync()}>{saving ? '处理中…' : '立即保存'}</button>
+              <button className="btn btn-ghost" disabled={saving} onClick={() => void doRestore()}>从文件恢复</button>
               <button className="btn btn-ghost" onClick={() => void doPickFolder()}>更换文件夹</button>
               <button className="btn btn-ghost btn-sm danger" onClick={() => void doClear()}>清除设置</button>
             </div>
@@ -162,7 +178,6 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
             <button className="btn btn-primary" onClick={() => void doPickFolder()}>设置保存位置</button>
           </>
         )}
-        {msg && <p className="flash-msg">{msg}</p>}
       </section>
 
       <section className="settings-card">
@@ -272,6 +287,7 @@ export function SettingsView({ settings, onSettingsChange, onFolderChange }: Pro
         </div>
         <button className="btn btn-ghost btn-sm" onClick={() => { update(DEFAULT_SETTINGS); flash('已恢复默认设置') }}>恢复默认设置</button>
       </section>
+      {msg && <div className={`settings-toast ${msgKind}`} role="status">{msg}</div>}
     </div>
   )
 }
